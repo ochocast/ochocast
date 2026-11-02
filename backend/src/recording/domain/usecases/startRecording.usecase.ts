@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { IRecordingVMGateway } from '../gateways/recording-vm.gateway';
 import { IRecordingErrorGateway } from '../gateways/recording-error.gateway';
+import { withSpan } from 'src/common/telemetry';
 
 // Delays between start attempts: the SFU may answer "stream not ready" for a
 // few seconds after the live started, and the recorder VM may be restarting.
@@ -26,6 +27,25 @@ export class StartRecordingUsecase {
   ) {}
 
   async execute(trackId: string): Promise<void> {
+    const attributes = { 'recording.track_id': trackId };
+    try {
+      await withSpan('recording.start', attributes, () =>
+        this.startWithRetries(trackId),
+      );
+      this.logger.log(
+        { event: 'recording.started', ...attributes },
+        'recording started',
+      );
+    } catch (error) {
+      this.logger.error(
+        { event: 'recording.failed', ...attributes, err: error },
+        'recording start failed',
+      );
+      throw error;
+    }
+  }
+
+  private async startWithRetries(trackId: string): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
         const { status } = await this.recordingVMGateway.getStatus(trackId);
@@ -43,7 +63,13 @@ export class StartRecordingUsecase {
           throw err;
         }
         this.logger.warn(
-          `Start recording attempt ${attempt + 1} failed for track ${trackId}: ${err.message}`,
+          {
+            event: 'recording.start_retry',
+            'recording.track_id': trackId,
+            attempt: attempt + 1,
+            err,
+          },
+          'start recording attempt failed',
         );
         await this.wait(RETRY_DELAYS_MS[attempt]);
       }

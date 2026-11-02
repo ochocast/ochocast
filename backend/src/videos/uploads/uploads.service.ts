@@ -6,9 +6,10 @@ import {
   NotFoundException,
   UnauthorizedException,
   Logger,
+  OnModuleInit,
 } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, LessThan } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { extname } from 'path';
 import { isUUID } from 'class-validator';
@@ -28,6 +29,7 @@ import { TranscodingJobsService } from 'src/transcoding-jobs/transcoding-jobs.se
 import { TranscodingJobEntity } from 'src/transcoding-jobs/transcoding-job.entity';
 import { VideoGateway } from '../infra/gateways/video.gateway';
 import { TranscriptIndexer } from 'src/search/infra/transcript-indexer';
+import { annotate, meter, untraced, withSpan } from 'src/common/telemetry';
 
 export function validateParts(s: VideoUpload, parts: StoredPart[]) {
   const count = Math.ceil(Number(s.size) / s.partSize);
@@ -57,7 +59,7 @@ function positiveInteger(name: string, fallback: number) {
   return value;
 }
 @Injectable()
-export class UploadsService {
+export class UploadsService implements OnModuleInit {
   private readonly logger = new Logger(UploadsService.name);
   private sweeping = false;
   // A pending job not claimed within this delay lost its message.
@@ -70,6 +72,51 @@ export class UploadsService {
     private readonly jobs: TranscodingJobsService,
     private readonly indexer: TranscriptIndexer,
   ) {}
+
+  // Gauges read from PostgreSQL at each metric export, so they reflect every
+  // replica's sessions. A failed query skips one data point.
+  onModuleInit() {
+    meter
+      .createObservableGauge('ochocast.uploads', {
+        description: 'Upload sessions by state.',
+      })
+      .addCallback(async (result) => {
+        try {
+          const rows = await untraced(() =>
+            this.db
+              .getRepository(VideoUpload)
+              .createQueryBuilder('s')
+              .select('s.state', 'state')
+              .addSelect('COUNT(*)::int', 'count')
+              .groupBy('s.state')
+              .getRawMany(),
+          );
+          for (const row of rows)
+            result.observe(row.count, { 'upload.state': row.state });
+        } catch {
+          /* database unavailable: no data point */
+        }
+      });
+    meter
+      .createObservableGauge('ochocast.uploads.expired_pending', {
+        description:
+          'Sessions still uploading after expiry: maintenance is not cleaning them up.',
+      })
+      .addCallback(async (result) => {
+        try {
+          result.observe(
+            await untraced(() =>
+              this.db.getRepository(VideoUpload).countBy({
+                state: 'uploading',
+                expiresAt: LessThan(new Date()),
+              }),
+            ),
+          );
+        } catch {
+          /* database unavailable: no data point */
+        }
+      });
+  }
 
   private async owner(email: string, m = this.db.manager) {
     if (!email) throw new UnauthorizedException();
@@ -231,6 +278,15 @@ export class UploadsService {
         await this.storage.abort(s).catch(() => undefined);
         throw e;
       }
+      annotate({ 'upload.id': id, 'upload.size_bytes': input.size });
+      this.logger.log(
+        {
+          event: 'upload.created',
+          'upload.id': id,
+          'upload.size_bytes': input.size,
+        },
+        'upload created',
+      );
       return s;
     });
   }
@@ -279,6 +335,7 @@ export class UploadsService {
     });
   }
   async sign(id: string, email: string, number: number, checksum: string) {
+    annotate({ 'upload.id': id, 'upload.part': number });
     return this.locked(id, email, async (s, m) => {
       this.active(s);
       if (
@@ -313,6 +370,7 @@ export class UploadsService {
     fields: Record<string, any>,
     files: Express.Multer.File[] = [],
   ) {
+    annotate({ 'upload.id': id });
     // Set once this call created the video with a subtitle that is already final.
     let indexable = false;
     const result = await this.locked(id, email, async (s, m) => {
@@ -437,6 +495,15 @@ export class UploadsService {
       await m.save(s);
       // With the queue, the transcoding job's completion indexes instead.
       indexable = !this.queue.enabled && !!plan.subtitle_id;
+      this.logger.log(
+        {
+          event: 'upload.completed',
+          'upload.id': s.id,
+          'upload.size_bytes': Number(s.size),
+          'video.id': s.id,
+        },
+        'upload completed',
+      );
       return { id: s.id };
     });
     if (this.queue.enabled) await this.dispatch(result.id);
@@ -493,6 +560,14 @@ export class UploadsService {
       await this.storage.remove(s); // Also handles a lost Complete response.
       s.state = 'aborted';
       await m.save(s);
+      this.logger.log(
+        {
+          event: 'upload.aborted',
+          'upload.id': s.id,
+          'upload.reason': 'cancelled',
+        },
+        'upload aborted',
+      );
     });
   }
   @Interval(5000)
@@ -501,8 +576,12 @@ export class UploadsService {
     this.sweeping = true;
     // Independent phases: a failure in one never holds back the others.
     try {
-      await this.expireSessions().catch((e) =>
-        this.logger.warn(`Expired upload cleanup deferred: ${e.message}`),
+      await withSpan('uploads.maintain', {}, () => this.expireSessions()).catch(
+        (e) =>
+          this.logger.warn(
+            { event: 'uploads.maintenance_deferred', err: e },
+            'expired upload cleanup deferred',
+          ),
       );
       // Jobs left by an earlier enabled run are reported once at boot instead.
       if (!this.queue.enabled) return;
@@ -538,6 +617,17 @@ export class UploadsService {
         s.state = 'aborted';
         await m.save(s);
       }
+      annotate({ 'uploads.expired': expired.length });
+      if (expired.length)
+        this.logger.log(
+          {
+            event: 'upload.aborted',
+            'upload.reason': 'expired',
+            'uploads.expired': expired.length,
+            'upload.ids': expired.map((s) => s.id),
+          },
+          'expired uploads aborted',
+        );
     });
   }
 

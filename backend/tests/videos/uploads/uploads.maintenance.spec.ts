@@ -150,7 +150,13 @@ describe('Upload maintenance with and without a transcoding queue', () => {
     expect(publishRegisteredJob).toHaveBeenCalledWith(
       expect.objectContaining({ jobId: 'waiting' }),
     );
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Access Denied'));
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'uploads.maintenance_deferred',
+        err: expect.objectContaining({ message: 'Access Denied' }),
+      }),
+      expect.any(String),
+    );
   });
 
   it('re-dispatches waiting uploads even when job reconciliation fails', async () => {

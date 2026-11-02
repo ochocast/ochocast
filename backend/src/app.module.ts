@@ -19,9 +19,12 @@ import { QueueModule } from './queue/queue.module';
 import { HealthController } from './health/health.controller';
 import { TranscriptionModule } from './transcription/transcription.module';
 import { SearchModule } from './search/search.module';
+import { LoggerModule } from 'nestjs-pino';
+import { loggerConfig } from './config/logger.config';
 
 @Module({
   imports: [
+    LoggerModule.forRoot(loggerConfig),
     ScheduleModule.forRoot(),
     ConfigModule.forRoot({
       isGlobal: true,

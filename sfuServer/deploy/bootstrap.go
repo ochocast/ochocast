@@ -43,6 +43,13 @@ type WorkerConfig struct {
 	RecorderImageTag string
 	RecordingSecret  string
 	RecorderPort     string
+
+	// Optional log shipping: the worker pushes its container logs to Loki
+	// when LokiURL is set. Environment labels them like the cluster logs.
+	Environment  string
+	LokiURL      string
+	LokiUsername string
+	LokiPassword string
 }
 
 // DefaultRecorderPort is the liveRecorder port on a worker when none is set.
@@ -90,6 +97,9 @@ func (c WorkerConfig) Validate() error {
 		if port, err := strconv.ParseUint(c.RecorderPortOrDefault(), 10, 16); err != nil || port == 0 {
 			return fmt.Errorf("invalid SFU_RECORDER_PORT %q", c.RecorderPort)
 		}
+	}
+	if c.LokiURL == "" && (c.LokiUsername != "" || c.LokiPassword != "") {
+		return fmt.Errorf("SFU_LOKI_URL must be set with SFU_LOKI_USERNAME and SFU_LOKI_PASSWORD")
 	}
 	if c.ICEUDPPortMin != "" || c.ICEUDPPortMax != "" {
 		if c.ICEUDPPortMin == "" || c.ICEUDPPortMax == "" {
@@ -143,6 +153,10 @@ func (c WorkerConfig) Render(sfuID, roomID string) string {
 		{"RECORDER_IMAGE_TAG", c.RecorderImageTag},
 		{"RECORDING_SHARED_SECRET", c.RecordingSecret},
 		{"RECORDER_PORT", c.RecorderPortOrDefault()},
+		{"DEPLOYMENT_ENVIRONMENT", c.Environment},
+		{"LOKI_URL", c.LokiURL},
+		{"LOKI_USERNAME", c.LokiUsername},
+		{"LOKI_PASSWORD", c.LokiPassword},
 	}
 
 	var rendered strings.Builder

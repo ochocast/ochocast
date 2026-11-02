@@ -97,7 +97,6 @@ export class RecordingVMGateway implements IRecordingVMGateway {
     if ([404, 409, 503].includes(cpResponse.status)) return null;
     if (!cpResponse.ok) {
       const errorText = await cpResponse.text();
-      this.logger.error(`Failed to discover SFU: ${errorText}`);
       throw new Error(`Failed to discover SFU: ${errorText}`);
     }
     const cpData = await cpResponse.json();
@@ -175,13 +174,8 @@ export class RecordingVMGateway implements IRecordingVMGateway {
 
     if (!response.ok) {
       const errorText = await response.text();
-      this.logger.error(`Failed to start recording: ${errorText}`);
       throw new Error(`Failed to start recording: ${errorText}`);
     }
-
-    this.logger.log(
-      `Recording started successfully for room: ${config.roomId}`,
-    );
   }
 
   async stopRecording(roomId: string): Promise<void> {
@@ -208,11 +202,8 @@ export class RecordingVMGateway implements IRecordingVMGateway {
 
     if (!response.ok) {
       const errorText = await response.text();
-      this.logger.error(`Failed to stop recording: ${errorText}`);
       throw new Error(`Failed to stop recording: ${errorText}`);
     }
-
-    this.logger.log(`Recording stopped successfully for room: ${roomId}`);
   }
 
   async getStatus(roomId?: string): Promise<{
