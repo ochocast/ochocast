@@ -19,6 +19,7 @@ import { QueueModule } from './queue/queue.module';
 import { HealthController } from './health/health.controller';
 import { TranscriptionModule } from './transcription/transcription.module';
 import { SearchModule } from './search/search.module';
+import { VideoEditsModule } from './video-edits/video-edits.module';
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { SearchModule } from './search/search.module';
     QueueModule,
     TranscriptionModule,
     SearchModule,
+    VideoEditsModule,
   ],
   controllers: [HealthController],
 })
