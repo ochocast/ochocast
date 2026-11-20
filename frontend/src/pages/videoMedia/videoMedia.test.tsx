@@ -10,7 +10,6 @@ import {
   getVideoSuggestions,
   incrementVideoViews,
   isVideoFavorite,
-  storeSessionToken,
 } from '../../utils/api';
 import { getTranscript, TranscriptResult } from '../../utils/searchApi';
 import VideoMedia from './videoMedia';
@@ -57,7 +56,6 @@ jest.mock('../../utils/api', () => ({
   incrementVideoViews: jest.fn(),
   isVideoFavorite: jest.fn(),
   removeFromFavorites: jest.fn(),
-  storeSessionToken: jest.fn(),
 }));
 
 // The transcript request of the panel never leaves the test.
@@ -221,6 +219,7 @@ beforeEach(() => {
     .mockResolvedValue({ ok: true, data: sourceUrl(2) });
   window.scrollTo = jest.fn();
   sessionStorage.clear();
+  localStorage.clear();
   mockSearch = '';
   mockVideoId = 'A';
   mockPlayerDuration = 2712;
@@ -441,11 +440,18 @@ describe('VideoMedia', () => {
       .mockResolvedValueOnce(expired)
       .mockResolvedValue({ ok: true, data: sourceUrl(1) });
     mockSigninSilent.mockResolvedValue({ access_token: 'fresh-token' });
+    localStorage.setItem(
+      'backendUser',
+      JSON.stringify({ id: 'viewer', token: 'expired-token' }),
+    );
     render(<VideoMedia />);
     await settle();
 
     expect(mockSigninSilent).toHaveBeenCalledTimes(1);
-    expect(storeSessionToken).toHaveBeenCalledWith('fresh-token');
+    // The next requests carry the renewed token.
+    expect(JSON.parse(localStorage.getItem('backendUser')!).token).toBe(
+      'fresh-token',
+    );
     expect(getMedia).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId('player')).toHaveAttribute(
       'data-url',
