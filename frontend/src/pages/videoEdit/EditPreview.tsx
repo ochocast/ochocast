@@ -322,6 +322,10 @@ export default function EditPreview({
   const playerUrl = retryUrl(url, attempt);
   const shownTime = montage ? localTime : originalTime;
   const shownDuration = montage ? duration : sourceDuration;
+  const canPlay = status !== 'failed' && !(montage && !segments.length);
+  // A click on the picture does what Play does, once the original is loaded
+  // and no problem is shown; the Play button stays the keyboard control.
+  const pictureClickable = status === 'ready' && canPlay;
 
   return (
     <div>
@@ -341,7 +345,13 @@ export default function EditPreview({
           </button>
         ))}
       </div>
-      <div className={styles.preview}>
+      <div
+        className={`${styles.preview} ${
+          pictureClickable ? styles.previewClickable : ''
+        }`}
+        data-testid="preview-picture"
+        onClick={pictureClickable ? togglePlay : undefined}
+      >
         {url && (
           <ReactPlayer
             ref={player}
@@ -410,11 +420,7 @@ export default function EditPreview({
         </div>
       )}
       <div className={styles.playback}>
-        <button
-          type="button"
-          disabled={status === 'failed' || (montage && !segments.length)}
-          onClick={togglePlay}
-        >
+        <button type="button" disabled={!canPlay} onClick={togglePlay}>
           {t(playing ? 'videoEdit.pause' : 'videoEdit.play')}
         </button>
         <span>

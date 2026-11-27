@@ -438,6 +438,50 @@ it('ignores an interrupted play request', () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+describe('a click on the picture', () => {
+  const picture = () => screen.getByTestId('preview-picture');
+
+  it('plays, then pauses, like the Play button which keeps working', () => {
+    render(<Editor initial={reordered()} />);
+    ready();
+    landSeek();
+    fireEvent.click(picture());
+    expect(playButton()).toHaveTextContent('videoEdit.pause');
+    expect(mockPlayer.props.playing).toBe(true);
+    fireEvent.click(picture());
+    expect(playButton()).toHaveTextContent('videoEdit.play');
+    expect(mockPlayer.props.playing).toBe(false);
+    // The button and the picture drive the same playback.
+    fireEvent.click(playButton());
+    expect(mockPlayer.props.playing).toBe(true);
+    fireEvent.click(picture());
+    expect(playButton()).toHaveTextContent('videoEdit.play');
+    fireEvent.click(picture());
+    fireEvent.click(playButton());
+    expect(mockPlayer.props.playing).toBe(false);
+  });
+
+  it('does nothing while the original loads', () => {
+    render(<Editor initial={reordered()} />);
+    fireEvent.click(picture());
+    expect(playButton()).toHaveTextContent('videoEdit.play');
+    expect(mockPlayer.props.playing).toBe(false);
+  });
+
+  it.each([
+    ['cannot be played', 'MediaError'],
+    ['is refused by the browser', 'NotAllowedError'],
+  ])('does nothing when the original %s', (_, name) => {
+    render(<Editor initial={reordered()} />);
+    ready();
+    act(() => mockPlayer.props.onError({ name }));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fireEvent.click(picture());
+    expect(playButton()).toHaveTextContent('videoEdit.play');
+    expect(mockPlayer.props.playing).toBe(false);
+  });
+});
+
 describe('a preview that does not start', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
