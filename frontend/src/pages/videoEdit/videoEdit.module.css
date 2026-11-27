@@ -110,6 +110,9 @@
   background: black;
   container-type: inline-size;
 }
+.previewClickable {
+  cursor: pointer;
+}
 .previewModes {
   display: inline-flex;
   margin-bottom: 8px;
