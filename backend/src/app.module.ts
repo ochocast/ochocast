@@ -16,6 +16,7 @@ import { ChatModule } from './chat/chat.module';
 import { PollsModule } from './polls/polls.module';
 import { RecordingModule } from './recording/recording.module';
 import { QueueModule } from './queue/queue.module';
+import { HealthController } from './health/health.controller';
 import { TranscriptionModule } from './transcription/transcription.module';
 import { VideoEditsModule } from './video-edits/video-edits.module';
 import { SearchModule } from './search/search.module';
@@ -52,5 +53,6 @@ import { SearchModule } from './search/search.module';
     VideoEditsModule,
     SearchModule,
   ],
+  controllers: [HealthController],
 })
 export class AppModule {}

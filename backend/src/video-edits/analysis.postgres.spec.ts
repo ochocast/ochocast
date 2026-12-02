@@ -226,12 +226,18 @@ const url =
       const job = await service.request(videoId, owner.email);
       for (let attempt = 0; attempt < 3; attempt++) {
         const claim: any = await service.claim(job.id, videoId);
-        const result = { jobId: job.id, success: false, error: 'temporary read failure' };
+        const result = {
+          jobId: job.id,
+          success: false,
+          error: 'temporary read failure',
+        };
         await service.complete(job.id, claim.leaseToken, result);
         await service.complete(job.id, claim.leaseToken, result);
       }
       expect((await service.get(videoId, owner.email)).status).toBe('failed');
-      expect(await service.claim(job.id, videoId)).toEqual({ status: 'completed' });
+      expect(await service.claim(job.id, videoId)).toEqual({
+        status: 'completed',
+      });
     });
     it('does not reuse expired cache', async () => {
       const job = await service.request(videoId, owner.email),
