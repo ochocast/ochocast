@@ -30,6 +30,7 @@ import {
   refusePublicationRequest,
   prepareRecordingUpload,
   preparePublicationRequestUpload,
+  getUsers,
 } from '../../utils/api';
 import {
   completeCopiedUpload,
@@ -57,7 +58,18 @@ import {
   PublicationRequest,
   displayName,
 } from '../../utils/PublicationRequest';
-import { PublicUser } from '../../utils/EventsProperties';
+import { PublicUser, User } from '../../utils/EventsProperties';
+import CheckBoxList from '../../components/ReworkComponents/Event/Track/CheckBoxList/CheckBoxList';
+
+// Users among stored speakers: videos and requests hold user objects, older
+// drafts held bare names, which cannot be linked to an account.
+const toSpeakerUsers = (value: unknown): User[] =>
+  Array.isArray(value)
+    ? (value.filter(
+        (speaker) =>
+          typeof speaker === 'object' && speaker !== null && 'id' in speaker,
+      ) as User[])
+    : [];
 
 const IMAGE_TUILE_EVENT = '/branding/exemple/image_tuile_event.png';
 type BackendMsgKey = 'videonotallowdeleted' | 'videonotallowmodify';
@@ -305,7 +317,7 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
     setTitle(request.title);
     setDescription(request.metadata.description);
     setTags(request.metadata.tags as Tag_video[]);
-    setInternalSpeakers(request.metadata.internalSpeakers as string[]);
+    setInternalSpeakers(toSpeakerUsers(request.metadata.internalSpeakers));
     setExternalSpeakers(
       request.metadata.externalSpeakers
         .split(',')
@@ -349,7 +361,7 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
       title,
       description,
       tags,
-      internalSpeakers,
+      internalSpeakers: internalSpeakers.map(({ id }) => ({ id })),
       externalSpeakers: externalSpeakers.join(', '),
     });
     if (!res.ok) {
@@ -491,8 +503,21 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
     setSubtitleInputKey((prev) => prev + 1);
   };
 
-  const [internalSpeakers, setInternalSpeakers] = useState<string[]>([]);
-  const [internalSpeakerInput, setInternalSpeakerInput] = useState('');
+  // Internal speakers are platform users: the backend links them by id (a
+  // bare name is dropped), so they are picked like a track's speakers.
+  const [internalSpeakers, setInternalSpeakers] = useState<User[]>([]);
+  const [allUsers, setAllUsers] = useState<User[]>([]);
+  useEffect(() => {
+    getUsers()
+      .then((res) => {
+        if (res.status === 200) setAllUsers(res.data);
+      })
+      .catch((err) => console.error('Error loading users', err));
+  }, []);
+  const changeInternalSpeakers = (users: User[]) => {
+    setInternalSpeakers(users);
+    saveToLocalStorage('internalSpeakers', users);
+  };
 
   const [externalSpeakers, setExternalSpeakers] = useState<string[]>([]);
   const [externalSpeakerInput, setExternalSpeakerInput] = useState('');
@@ -559,22 +584,6 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
     setInput('');
   };
 
-  const handleInternalSpeakerKeyDown = (
-    e: React.KeyboardEvent<HTMLInputElement>,
-  ) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      e.stopPropagation();
-      processSpeakerInput(
-        internalSpeakerInput,
-        internalSpeakers,
-        setInternalSpeakers,
-        'internalSpeakers',
-        setInternalSpeakerInput,
-      );
-    }
-  };
-
   const handleExternalSpeakerKeyDown = (
     e: React.KeyboardEvent<HTMLInputElement>,
   ) => {
@@ -589,12 +598,6 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
         setExternalSpeakerInput,
       );
     }
-  };
-
-  const handleDeleteInternalSpeaker = (name: string) => {
-    const newSpeakers = internalSpeakers.filter((s) => s !== name);
-    setInternalSpeakers(newSpeakers);
-    saveToLocalStorage('internalSpeakers', newSpeakers);
   };
 
   const handleDeleteExternalSpeaker = (name: string) => {
@@ -751,7 +754,10 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
       form.append('creator', JSON.parse(backendUser)?.id || '');
     }
     form.append('tags', JSON.stringify(tags));
-    form.append('internal_speakers', JSON.stringify(internalSpeakers));
+    form.append(
+      'internal_speakers',
+      JSON.stringify(internalSpeakers.map(({ id }) => ({ id }))),
+    );
     form.append('external_speakers', externalSpeakers.join(', '));
 
     const uploadId = uuidv4();
@@ -991,7 +997,10 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
     }
 
     form.append('tags', JSON.stringify(tags));
-    form.append('internal_speakers', JSON.stringify(internalSpeakers));
+    form.append(
+      'internal_speakers',
+      JSON.stringify(internalSpeakers.map(({ id }) => ({ id }))),
+    );
     form.append('external_speakers', externalSpeakers.join(', '));
     form.append(
       'comments',
@@ -1110,7 +1119,7 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
         if (draft.tags && Array.isArray(draft.tags)) setTags(draft.tags);
 
         if (draft.internalSpeakers && Array.isArray(draft.internalSpeakers)) {
-          setInternalSpeakers(draft.internalSpeakers);
+          setInternalSpeakers(toSpeakerUsers(draft.internalSpeakers));
         }
         if (draft.externalSpeakers && Array.isArray(draft.externalSpeakers)) {
           setExternalSpeakers(draft.externalSpeakers);
@@ -1140,20 +1149,14 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
     }
 
     if (draft.internalSpeakers && Array.isArray(draft.internalSpeakers)) {
-      setInternalSpeakers(draft.internalSpeakers);
+      setInternalSpeakers(toSpeakerUsers(draft.internalSpeakers));
     } else if (baseVideo.internal_speakers) {
       try {
         const parsed =
           typeof baseVideo.internal_speakers === 'string'
             ? JSON.parse(baseVideo.internal_speakers)
             : baseVideo.internal_speakers;
-        if (Array.isArray(parsed)) {
-          setInternalSpeakers(
-            parsed.map((p: string | { name: string }) =>
-              typeof p === 'string' ? p : p.name || '',
-            ),
-          );
-        }
+        setInternalSpeakers(toSpeakerUsers(parsed));
       } catch (e) {
         console.error('Error parsing internal speakers', e);
       }
@@ -1420,51 +1423,14 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
               {/* ORATEURS INTERNES */}
               <div className={styles.inputWrapper}>
                 <label>{t('internalSpeakers')}</label>
-                <Card
-                  styleAddon={{
-                    flexDirection: 'column',
-                    height: 'auto',
-                    boxShadow: 'none',
-                  }}
-                >
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      processSpeakerInput(
-                        internalSpeakerInput,
-                        internalSpeakers,
-                        setInternalSpeakers,
-                        'internalSpeakers',
-                        setInternalSpeakerInput,
-                      );
-                    }}
-                    className={styles.tagInputForm}
-                  >
-                    <input
-                      type="text"
-                      value={internalSpeakerInput}
-                      onChange={(e) => setInternalSpeakerInput(e.target.value)}
-                      onKeyDown={handleInternalSpeakerKeyDown}
-                      placeholder="Ajouter des orateurs internes (séparez par des virgules)"
-                    />
-                  </form>
-                  <div className={styles.tagContainer}>
-                    {internalSpeakers.map((name, index) => (
-                      <Tag
-                        key={index}
-                        content={name}
-                        type={TagType.DEFAULT}
-                        editable={true}
-                        delete={handleDeleteInternalSpeaker}
-                        style={{ flex: '25%' }}
-                      />
-                    ))}
-                  </div>
-                  <span className={styles.formatHint}>
-                    {internalSpeakers.length} / {MAX_SPEAKERS} orateurs • 2-50
-                    caractères
-                  </span>
-                </Card>
+                <CheckBoxList
+                  allUsers={allUsers}
+                  category={internalSpeakers}
+                  setCategory={changeInternalSpeakers}
+                  title=""
+                  disabled={false}
+                  userId=""
+                />
               </div>
 
               {/* INTERVENANTS EXTERNES */}
