@@ -19,7 +19,7 @@
 
 Les branches sont poussées sur `origin` (sauf les 5 derniers commits locaux de `feat/video-edit-ui`, voir ci-dessus). Aucune pull request n'est ouverte et rien n'est fusionné. Le push d'une branche ne lance aucun workflow : `ffmpeg-serverless.yml`, qui couvre ce code, tourne à l'ouverture d'une PR vers `main`.
 
-`main` a avancé depuis le départ des branches (4 commits). Un seul conflit, trivial : `backend/src/app.module.ts`, où `main` ajoute `SearchModule` et la branche `VideoEditsModule` au même endroit. Il faut garder les deux. La migration `1794470400000-AddContentSearch` de `main` est postérieure aux nôtres et ne touche pas les mêmes tables.
+`main` a avancé depuis le départ des branches. L'état de la fusion au 2 décembre 2026 est dans la section « Passation du 2 décembre 2026 » en fin de document. La migration `1794470400000-AddContentSearch` de `main` est postérieure aux nôtres et ne touche pas les mêmes tables.
 
 ## Documentation de référence
 
@@ -59,7 +59,7 @@ Interface ajoutée sur `feat/video-edit-ui` (voir mise à jour ci-dessous). Dép
 4. **Réglages infra à trancher** : nombre maximal de conteneurs de rendu (2 proposés en préproduction pour commencer), nombre de relivraisons avant la file d'échec (aligné pour l'instant sur la fusion), clés dédiées à la file de rendu ou réutilisation de `TRANSCODING_QUEUE_*`.
 5. **Vidéos sans original** : compter les vidéos concernées en production avec la requête SQL de la doc (section « Vidéos sans original »), puis décider s'il faut prévenir les créateurs.
 6. **Sous-titres** : spécifier puis faire le recalage sur la version montée.
-7. **Revue et fusion** : ouvrir les PR (la fondation vers `main`, puis le rendu), résoudre le conflit de `app.module.ts`.
+7. **Revue et fusion** : rattraper `main` dans `feat/video-edit-preview` (5 conflits, voir « Passation du 2 décembre 2026 »), puis ouvrir les PR à partir de cette branche.
 
 ## Pièges connus
 
@@ -226,3 +226,49 @@ Quatre défauts n'apparaissaient qu'avec un vrai navigateur. Ils sont corrigés 
 - la demande de lecture était prise pour un démarrage, ce qui empêchait l'alerte des 8 s.
 
 Une pause de 467 ms a été vue une fois au milieu d'un passage : c'est un chargement de segment HLS, pas un changement de passage. Les erreurs de console restantes ne viennent pas de l'aperçu : 401 sur les événements publiés avant connexion, chargement du thème interrompu par la navigation, 404 de requêtes annexes déjà présents avant ces changements, et requêtes bloquées volontairement par la recette.
+
+## Passation du 2 décembre 2026
+
+État de `feat/video-edit-preview` sur `origin` : `9637439`. La branche est la seule à reprendre ; rien n'est en attente en local.
+
+### Clic sur l'image de l'aperçu
+
+Commit `9637439`. Un clic sur l'image de l'aperçu lance la lecture, un second clic la met en pause, comme le bouton « Lire ». Le changement est local à l'aperçu (`EditPreview.tsx` et une règle `cursor: pointer` dans `videoEdit.module.css`).
+
+- Le clic n'a aucun effet pendant le chargement de l'original, ni quand un problème est affiché (échec de lecture, ou lecture refusée par le navigateur avec « Réessayer »).
+- Le bouton « Lire » reste la commande au clavier.
+- 4 tests dans `EditPreview.test.tsx` : lecture puis pause par l'image, image et bouton utilisés l'un après l'autre, aucun effet pendant le chargement, aucun effet en cas d'échec ou de refus.
+- Vérifié dans un Chrome isolé sur l'application locale : lecture au premier clic, pause au second, « Lire » fonctionne ensuite.
+
+### Fusion avec main : à faire
+
+`origin/main` a 8 commits que la branche n'a pas (recherche de contenu L3 à L6, durcissement du direct, renovate, test e2e). Aucune fusion n'a été faite. Une simulation (`git merge-tree`, sans toucher à l'arbre de travail) donne **5 fichiers en conflit** :
+
+| Fichier | Résolution demandée |
+|---|---|
+| `frontend/src/locales/en/translation.json` | Garder les deux blocs : nos clés `videoEdit` et celles de la recherche |
+| `frontend/src/locales/fr/translation.json` | Idem |
+| `frontend/src/pages/globalSearch/globalSearch.tsx` | 1 bloc ; la branche n'y change que 2 lignes |
+| `frontend/src/pages/videoMedia/videoMedia.tsx` | Garder le panneau de transcription de `main` et y ajouter notre logique de version montée : badge « Montée » et durée rendue, sous-titres masqués sur la version montée, boutons « Modifier la vidéo » et retour à l'original (créateur et admins), renouvellement de session sur un média en `401`, libellés traduits |
+| `frontend/src/pages/videoMedia/videoMedia.test.tsx` | Garder les tests des deux côtés |
+
+`backend/src/app.module.ts` passe **sans conflit** : `main` y ajoute `HealthController`, la branche `VideoEditsModule`, et la fusion garde les deux.
+
+Fusionner `origin/main` dans la branche, sans rebase, puis relancer toutes les vérifications.
+
+### Vérifications
+
+- **Frontend**, sur `9637439` avant toute fusion : 111 tests sur 111, typage (`npx tsc --noEmit` depuis `frontend/`), lint tel que la CI le lance (`ESLINT_USE_FLAT_CONFIG=false npx eslint src --ext .js,.jsx,.ts,.tsx` : 0 erreur, 6 avertissements hors montage) et `CI=true npm run build` réussis.
+- **Backend** : les tests n'ont pas été relancés récemment. Ils sont à relancer après la fusion avec `main`.
+
+### Problème ouvert : l'aperçu ne démarre pas chez la Product Owner
+
+Sur le navigateur de la Product Owner, la lecture de l'aperçu de l'éditeur ne démarre pas, ni avec « Lire » ni avec un clic sur l'image. Cause inconnue.
+
+- Non reproduit dans Chrome : sur `aa18a8b7` et `7c436951`, l'original est servi sans erreur (playlists et segments en `200`), et la lecture avance à vitesse normale avec des images décodées jusqu'en 1280×720.
+- Côté serveur, ses requêtes étaient authentifiées et sans erreur au moment du problème.
+- À tester d'abord sur Safari, puis sur Firefox. Safari lit le HLS avec son lecteur natif, et non avec hls.js comme Chrome, d'où la piste prioritaire. Relever le navigateur, l'adresse de la page, ce qui s'affiche sous l'image et la console.
+
+### Branche obsolète
+
+`feat/video-edit-ui` est obsolète : ne pas y toucher, ne pas y reporter de corrections, ne pas pousser ses commits locaux. Voir la section « Branches ».
