@@ -23,11 +23,14 @@ export interface TsQueries {
  * Builds SQL fragments evaluating to `tsquery` from a parsed query. User text
  * is only ever bound through `$n` placeholders appended to `params`; each
  * distinct string is pushed once and reused by every fragment. Returns null
- * when there is no required group.
+ * when there is no required group. With `prefix`, each term of a required group
+ * also matches the words it begins with ("comm" finds "commission"); phrases
+ * and exclusions stay whole-word.
  */
 export function buildTsQueries(
   q: ParsedQuery,
   params: unknown[],
+  options: { prefix?: boolean } = {},
 ): TsQueries | null {
   if (q.groups.length === 0) return null;
 
@@ -44,12 +47,22 @@ export function buildTsQueries(
 
   const word = (config: string, text: string) =>
     `plainto_tsquery('${config}', ${bind(text)})`;
+  // `'comm'` becomes `'comm':*`. A term that is only stop words gives an empty
+  // tsquery, which cannot take the `:*` suffix: it is left as it is.
+  const prefixWord = (config: string, text: string) => {
+    const base = word(config, text);
+    return `(CASE WHEN numnode(${base}) = 0 THEN ${base} ELSE (${base}::text || ':*')::tsquery END)`;
+  };
   const phrase = (config: string, text: string) =>
     `phraseto_tsquery('${config}', ${bind(text)})`;
   const group = (config: string, g: QueryGroup) =>
     g.kind === 'phrase'
       ? `(${phrase(config, g.text)})`
-      : `(${g.alternatives.map((a) => word(config, a)).join(' || ')})`;
+      : `(${g.alternatives
+          .map((a) =>
+            options.prefix ? prefixWord(config, a) : word(config, a),
+          )
+          .join(' || ')})`;
   const excluded = (config: string, text: string) =>
     `!!(${/\s/.test(text) ? phrase(config, text) : word(config, text)})`;
 

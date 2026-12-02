@@ -4,6 +4,26 @@ import { buildTsQueries } from './tsquery-builder';
 const build = (input: string, params: unknown[] = []) =>
   buildTsQueries(parseSearchQuery(input), params);
 
+describe('buildTsQueries prefix option', () => {
+  it('adds :* to the terms of required groups only', () => {
+    const params: unknown[] = [];
+    const queries = buildTsQueries(
+      parseSearchQuery('comm "mise en prod" -audio'),
+      params,
+      { prefix: true },
+    )!;
+    expect(queries.any).toContain(`::text || ':*')::tsquery`);
+    // The phrase and the exclusion stay whole-word.
+    expect(queries.all).toContain(`phraseto_tsquery('ochocast_fr', $2)`);
+    expect(queries.all).toContain(`!!(plainto_tsquery('ochocast_fr', $3))`);
+    expect(params).toEqual(['comm', 'mise en prod', 'audio']);
+  });
+
+  it('keeps whole-word queries without the option', () => {
+    expect(build('comm')!.any).not.toContain(':*');
+  });
+});
+
 describe('buildTsQueries', () => {
   it('never inlines user text', () => {
     const params: unknown[] = [];

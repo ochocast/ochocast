@@ -504,7 +504,9 @@ export class PostgresSearchGateway implements SearchGateway {
 
     const params: unknown[] = [videoId];
     // Exclusions apply to whole videos, not to segments (as for passages).
-    const ts = q && buildTsQueries({ ...q, excluded: [] }, params);
+    // Words match by prefix here: typing "comm" highlights "commission".
+    const ts =
+      q && buildTsQueries({ ...q, excluded: [] }, params, { prefix: true });
     const rows: SegmentRow[] = await this.db.query(
       segmentsSql(ts ? ts.any : null),
       params,

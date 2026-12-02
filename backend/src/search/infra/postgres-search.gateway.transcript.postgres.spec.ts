@@ -97,6 +97,24 @@ integration('PostgresSearchGateway.transcript (fixture of annexe A)', () => {
     ]);
   });
 
+  it('highlights words that begin with what was typed', async () => {
+    const result = await transcript(ids.k8s, 'kuber');
+
+    expect(result!.matches).toEqual([1, 5, 10]);
+    expect(result!.segments[1].parts[1]).toEqual({
+      text: 'Kubernetes',
+      hit: true,
+    });
+  });
+
+  it('matches a prefix of an accented word and ignores stop words', async () => {
+    expect((await transcript(ids.k8s, 'redep'))!.matches).toEqual([1]);
+    // "de" is a stop word: nothing to match, and no SQL error.
+    const stop = await transcript(ids.k8s, 'de');
+    expect(stop!.status).toBe('ready');
+    expect(stop!.matches).toEqual([]);
+  });
+
   it('returns plain parts without q', async () => {
     for (const q of [null, '', '   ']) {
       const result = await transcript(ids.k8s, q);
