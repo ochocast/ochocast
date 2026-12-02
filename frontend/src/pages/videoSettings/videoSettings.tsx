@@ -23,6 +23,7 @@ import {
   getRecordingMediaUrl,
   markRecordingPublished,
   getTrackById,
+  getPublicEvent,
   createPublicationRequest,
   getPublicationRequest,
   getPublicationRequestMediaUrl,
@@ -297,13 +298,29 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
     if (!manualMiniatureSelected) readVideoPreview(url, '');
   };
 
-  const loadChannelOptions = async (trackId: string) => {
+  // Publishing a track's recording: offer its speakers' channels and prefill
+  // the video with the track (description, speakers) and its event's tags.
+  // Every field stays editable before publishing.
+  const loadTrackContext = async (trackId: string) => {
     const res = await getTrackById(trackId);
     if (!res.ok) return;
+    const track = res.data as {
+      description?: string;
+      speakers?: PublicUser[];
+      eventId?: string;
+    };
     const me = JSON.parse(localStorage.getItem('backendUser') || '{}')?.id;
-    const speakers = ((res.data as { speakers?: PublicUser[] })?.speakers ??
-      []) as PublicUser[];
+    const speakers = track?.speakers ?? [];
     setChannelOptions(speakers.filter((s) => s.id !== me));
+
+    if (track?.description) setDescription(track.description);
+    setInternalSpeakers(speakers as User[]);
+
+    if (!track?.eventId) return;
+    const eventRes = await getPublicEvent(track.eventId);
+    if (!eventRes.ok) return;
+    const eventTags = (eventRes.data as { tags?: Tag_video[] })?.tags ?? [];
+    setTags(eventTags.slice(0, MAX_TAGS));
   };
 
   const loadPublicationRequest = async (id: string) => {
@@ -344,7 +361,7 @@ const VideoSettings: FC<VideoSettingsProps> = () => {
     const recordingId = state.recordingId;
     setRecordingSourceId(recordingId);
     if (state.title) setTitle(state.title);
-    if (state.trackId) loadChannelOptions(state.trackId);
+    if (state.trackId) loadTrackContext(state.trackId);
     previewRemoteMedia(() => getRecordingMediaUrl(recordingId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
