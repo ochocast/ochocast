@@ -152,7 +152,8 @@ const url =
       await service.complete(first.id, claim.leaseToken, {
         jobId: first.id,
         success: true,
-        cuts: [10],
+        detector: 'webrtc-vad',
+        silences: [{ start: 8, end: 12 }],
         duration: 20,
         outcome: 'cuts',
       });
@@ -169,6 +170,26 @@ const url =
       );
       expect(publish).toHaveBeenCalledTimes(2);
     });
+    it.each([{ cuts: [10] }, { silences: [{ start: 8, end: 12 }] }])(
+      'does not reuse a result from the volume detector (%j)',
+      async (legacy) => {
+        const job = await service.request(videoId, owner.email);
+        const claim: any = await service.claim(job.id, videoId);
+        await service.complete(job.id, claim.leaseToken, {
+          jobId: job.id,
+          success: true,
+          ...legacy,
+          duration: 20,
+          outcome: 'cuts',
+        });
+        await expect(service.get(videoId, owner.email, job.id)).rejects.toThrow(
+          'No current silence analysis',
+        );
+        expect((await service.request(videoId, owner.email)).id).not.toBe(
+          job.id,
+        );
+      },
+    );
     it('rejects stale leases/invalid cuts and stores no_audio idempotently', async () => {
       const job = await service.request(videoId, owner.email),
         claim: any = await service.claim(job.id, videoId);
@@ -179,11 +200,11 @@ const url =
         service.complete(job.id, claim.leaseToken, {
           jobId: job.id,
           success: true,
-          cuts: [4, 10],
+          silences: [{ start: 11, end: 10 }],
           duration: 20,
           outcome: 'cuts',
         }),
-      ).rejects.toThrow('Invalid proposed cuts');
+      ).rejects.toThrow('Invalid silence intervals');
       await service.progress(job.id, claim.leaseToken, 12);
       await service.progress(job.id, claim.leaseToken, 8);
       expect((await service.get(videoId, owner.email)).processedSeconds).toBe(
@@ -192,7 +213,8 @@ const url =
       const result = {
         jobId: job.id,
         success: true,
-        cuts: [],
+        detector: 'webrtc-vad' as const,
+        silences: [],
         duration: 20,
         outcome: 'no_audio' as const,
       };
@@ -245,7 +267,7 @@ const url =
       await service.complete(job.id, claim.leaseToken, {
         jobId: job.id,
         success: true,
-        cuts: [],
+        silences: [],
         duration: 20,
         outcome: 'no_silence',
       });
@@ -281,11 +303,32 @@ const url =
         .post(`/api/internal/video-edits/analysis-jobs/${id}/claim`)
         .send({ videoId })
         .expect(401);
-      await request(app.getHttpServer())
+      const claim = await request(app.getHttpServer())
         .post(`/api/internal/video-edits/analysis-jobs/${id}/claim`)
         .set('X-Transcoding-Token', secret)
         .send({ videoId })
         .expect(200);
+      const silences = [{ start: 5, end: 5.8 }];
+      await request(app.getHttpServer())
+        .post(`/api/internal/video-edits/analysis-jobs/${id}/result`)
+        .set('X-Transcoding-Token', secret)
+        .send({
+          leaseToken: claim.body.leaseToken,
+          result: {
+            jobId: id,
+            success: true,
+            detector: 'webrtc-vad',
+            silences,
+            duration: 20,
+            outcome: 'cuts',
+          },
+        })
+        .expect(200);
+      const latest = await request(app.getHttpServer())
+        .get(path + '/' + id)
+        .set('x-test-user', owner.email)
+        .expect(200);
+      expect(latest.body.result.silences).toEqual(silences);
     });
   },
 );

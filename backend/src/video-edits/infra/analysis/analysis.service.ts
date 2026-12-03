@@ -31,13 +31,10 @@ export const analysisFingerprint = (
   key: string,
   etag: string,
   bytes: number,
-  noiseDb: number,
-  silence: number,
+  pauseSeconds: number,
 ) =>
   createHash('sha256')
-    .update(
-      JSON.stringify(['silencedetect-v1', key, etag, bytes, noiseDb, silence]),
-    )
+    .update(JSON.stringify(['webrtc-vad-v1', key, etag, bytes, pauseSeconds]))
     .digest('hex');
 const active = ['pending', 'processing'];
 
@@ -115,7 +112,6 @@ export class AnalysisService {
       sourceKey,
       head.ETag,
       head.ContentLength,
-      this.settings.noiseDb,
       this.settings.minSilenceSeconds,
     );
     const { job, reused } = await this.db.transaction(async (manager) => {
@@ -142,6 +138,9 @@ export class AnalysisService {
         })
         .andWhere("job.status = 'ready' AND job.expiresAt > :now", {
           now: new Date(),
+        })
+        .andWhere("job.result ->> 'detector' = :detector", {
+          detector: 'webrtc-vad',
         })
         .orderBy('job.createdAt', 'DESC')
         .getOne();
@@ -190,8 +189,8 @@ export class AnalysisService {
     if (job.status === 'ready') {
       const key = await this.edits.findSourceKey(videoId, video.media_id);
       if (
+        job.result?.detector !== 'webrtc-vad' ||
         key !== job.payload.sourceKey ||
-        job.payload.settings.noiseDb !== this.settings.noiseDb ||
         job.payload.settings.minSilenceSeconds !==
           this.settings.minSilenceSeconds
       )
@@ -344,24 +343,44 @@ export class AnalysisService {
       token,
       (job) => {
         if (result.success) {
-          const cuts = result.cuts;
-          if (
-            !Array.isArray(cuts) ||
-            cuts.length > 99 ||
-            !Number.isFinite(result.duration) ||
-            result.duration < 1 ||
-            Math.abs(result.duration - job.payload.duration) > 2 ||
-            !['cuts', 'no_audio', 'no_silence'].includes(result.outcome) ||
-            (result.outcome === 'cuts') !== cuts.length > 0 ||
-            cuts.some(
+          const { cuts, silences, duration, outcome } = result;
+          const limit = Math.min(duration, job.payload.duration);
+          const hasProposals = ((silences ?? cuts)?.length ?? 0) > 0;
+          const validSilences =
+            Array.isArray(silences) &&
+            silences.length <= 99 &&
+            silences.every(
+              (range, i) =>
+                Number.isFinite(range?.start) &&
+                Number.isFinite(range?.end) &&
+                range.start >= 0 &&
+                range.start < range.end &&
+                range.end <= limit &&
+                (i === 0 || range.start >= silences[i - 1].end),
+            );
+          // Older workers can finish an active job, but midpoint results are
+          // not shown or reused by the editor because they lack silence bounds.
+          const validLegacyCuts =
+            silences === undefined &&
+            Array.isArray(cuts) &&
+            cuts.length <= 99 &&
+            cuts.every(
               (cut, i) =>
-                !Number.isFinite(cut) ||
-                cut < 5 ||
-                cut > Math.min(result.duration, job.payload.duration) - 5 ||
-                (i > 0 && cut - cuts[i - 1] < 5),
-            )
+                Number.isFinite(cut) &&
+                cut >= 5 &&
+                cut <= limit - 5 &&
+                (i === 0 || cut - cuts[i - 1] >= 5),
+            );
+          if (
+            (!validSilences && !validLegacyCuts) ||
+            (result.detector === 'webrtc-vad' && !validSilences) ||
+            !Number.isFinite(duration) ||
+            duration < 1 ||
+            Math.abs(duration - job.payload.duration) > 2 ||
+            !['cuts', 'no_audio', 'no_silence'].includes(outcome) ||
+            (outcome === 'cuts') !== hasProposals
           )
-            throw new BadRequestException('Invalid proposed cuts');
+            throw new BadRequestException('Invalid silence intervals');
           job.status = 'ready';
           job.phase = 'complete';
           job.processedSeconds = job.payload.duration;

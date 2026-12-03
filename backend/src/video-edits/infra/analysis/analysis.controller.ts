@@ -51,7 +51,7 @@ export class AnalysisController {
   @Post()
   @HttpCode(202)
   @ApiOperation({
-    summary: 'Request silence cut suggestions',
+    summary: 'Request silence intervals for removal',
     description:
       'Asynchronous, deduplicated per video. Reuses a 24h cache for identical source and settings. Does not modify a montage. Shared render queue; processing timeout 5 min by default, queue waiting is separate.',
   })
@@ -104,14 +104,25 @@ class ProgressDto extends LeaseDto {
   @Min(0)
   processedSeconds: number;
 }
+class SilenceRangeDto {
+  @IsNumber({ allowNaN: false, allowInfinity: false }) @Min(0) start: number;
+  @IsNumber({ allowNaN: false, allowInfinity: false }) @Min(0) end: number;
+}
 class ResultDto implements AnalysisResult {
   @IsUUID() jobId: string;
   @IsBoolean() success: boolean;
+  @IsOptional() @IsIn(['webrtc-vad']) detector?: 'webrtc-vad';
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(99)
   @IsNumber({ allowNaN: false, allowInfinity: false }, { each: true })
   cuts?: number[];
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(99)
+  @ValidateNested({ each: true })
+  @Type(() => SilenceRangeDto)
+  silences?: SilenceRangeDto[];
   @IsOptional()
   @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(0)

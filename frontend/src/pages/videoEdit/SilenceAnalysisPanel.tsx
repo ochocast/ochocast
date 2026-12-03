@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getSilenceAnalysis, requestSilenceAnalysis } from '../../utils/api';
-import { EditSegment, formatTime } from './editorState';
-import { applyAnalysisCuts } from './analysisState';
+import { EditSegment, formatSeconds, formatTime } from './editorState';
+import { removeSelectedSilences, SilenceRange } from './analysisState';
 import styles from './videoEdit.module.css';
 interface Analysis {
   id: string;
@@ -12,7 +12,7 @@ interface Analysis {
   queuedAt: string;
   settings: { timeoutMs: number };
   result: {
-    cuts?: number[];
+    silences?: SilenceRange[];
     outcome?: 'cuts' | 'no_audio' | 'no_silence';
     error?: string;
   } | null;
@@ -32,7 +32,7 @@ export default function SilenceAnalysisPanel({
   const { t } = useTranslation();
   const generation = useRef(0);
   const [job, setJob] = useState<Analysis>();
-  const [selected, setSelected] = useState<number[]>([]);
+  const [selected, setSelected] = useState<SilenceRange[]>([]);
   const [requesting, setRequesting] = useState(false);
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState(false);
@@ -113,7 +113,7 @@ export default function SilenceAnalysisPanel({
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
   }, [jobId, jobStatus, jobQueuedAt]);
-  const application = applyAnalysisCuts(segments, selected);
+  const application = removeSelectedSilences(segments, selected);
   return (
     <section className={styles.panel}>
       <h2>{t('videoEdit.analysis.title')}</h2>
@@ -192,24 +192,29 @@ export default function SilenceAnalysisPanel({
             <p role="status">{t('videoEdit.analysis.noAudio')}</p>
           ) : job.result?.outcome === 'no_silence' ? (
             <p role="status">{t('videoEdit.analysis.noSilence')}</p>
+          ) : !job.result?.silences?.length ? (
+            <p role="status">{t('videoEdit.analysis.outdated')}</p>
           ) : (
             <>
               <fieldset>
                 <legend>{t('videoEdit.analysis.suggestions')}</legend>
-                {job.result?.cuts?.map((cut) => (
-                  <label className={styles.proposal} key={cut}>
+                {job.result?.silences?.map((silence) => (
+                  <label className={styles.proposal} key={silence.start}>
                     <input
                       type="checkbox"
-                      checked={selected.includes(cut)}
+                      checked={selected.includes(silence)}
                       onChange={(e) =>
                         setSelected((previous) =>
                           e.target.checked
-                            ? [...previous, cut]
-                            : previous.filter((n) => n !== cut),
+                            ? [...previous, silence]
+                            : previous.filter((range) => range !== silence),
                         )
                       }
                     />
-                    {formatTime(cut)}
+                    {t('videoEdit.analysis.range', {
+                      start: formatSeconds(silence.start),
+                      end: formatSeconds(silence.end),
+                    })}
                   </label>
                 ))}
               </fieldset>
