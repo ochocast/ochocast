@@ -128,8 +128,10 @@ integration('GET /api/search (HTTP contract, dedicated test database)', () => {
         'createdAt',
         'creator',
         'duration',
+        'edited',
         'id',
         'miniature_id',
+        'renderedDuration',
         'speakers',
         'tags',
         'title',
@@ -140,6 +142,8 @@ integration('GET /api/search (HTTP contract, dedicated test database)', () => {
     expect(typeof hit.video.title).toBe('string');
     expect(typeof hit.video.miniature_id).toBe('string');
     expect(typeof hit.video.duration).toBe('number');
+    expect(hit.video.edited).toBe(false);
+    expect(hit.video.renderedDuration).toBeNull();
     expect(typeof hit.video.views).toBe('number');
     expect(typeof hit.video.createdAt).toBe('string');
     expect(new Date(hit.video.createdAt).toISOString()).toBe(

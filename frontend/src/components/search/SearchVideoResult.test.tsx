@@ -129,6 +129,16 @@ describe('SearchVideoResult', () => {
     expect(screen.getAllByRole('link', { name: /^\d+:\d{2}/ })).toHaveLength(3);
   });
 
+  it('shows the edited duration without linking to original passages', async () => {
+    await renderCard(
+      { ...k8s, video: { ...k8s.video, edited: true, renderedDuration: 123 } },
+      'kubernetes',
+    );
+    expect(screen.getByText('Modifiée')).toBeInTheDocument();
+    expect(screen.getByText('2:03')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^\d+:\d{2}/ })).toBeNull();
+  });
+
   it('links a passage to the video at its start', async () => {
     await renderCard(k8s, 'kubernetes');
     const links = await screen.findAllByRole('link', { name: /^\d+:\d{2}/ });
