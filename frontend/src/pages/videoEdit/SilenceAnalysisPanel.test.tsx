@@ -18,7 +18,7 @@ const job = {
   progress: 100,
   queuedAt: new Date().toISOString(),
   settings: { timeoutMs: 300000 },
-  result: { cuts: [10], outcome: 'cuts' },
+  result: { silences: [{ start: 9, end: 11 }], outcome: 'cuts' },
 };
 beforeEach(() => {
   jest.clearAllMocks();
@@ -47,17 +47,15 @@ it('only applies proposals after explicit selection and acceptance', async () =>
   fireEvent.click(screen.getByRole('checkbox'));
   expect(apply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('videoEdit.analysis.apply'));
-  expect(apply).toHaveBeenCalledWith(
-    expect.arrayContaining([
-      expect.objectContaining({ sourceStart: 0, sourceEnd: 10 }),
-      expect.objectContaining({ sourceStart: 10, sourceEnd: 20 }),
-    ]),
-  );
+  expect(apply).toHaveBeenCalledWith([
+    expect.objectContaining({ sourceStart: 0, sourceEnd: 9 }),
+    expect.objectContaining({ sourceStart: 11, sourceEnd: 20 }),
+  ]);
 });
 it('clearly describes a video without audio and applies no cuts', async () => {
   (getSilenceAnalysis as jest.Mock).mockResolvedValue({
     ok: true,
-    data: { ...job, result: { cuts: [], outcome: 'no_audio' } },
+    data: { ...job, result: { silences: [], outcome: 'no_audio' } },
   });
   const apply = jest.fn();
   render(
@@ -94,7 +92,7 @@ it('explains the wait behind other treatments, then polls without altering local
     .mockResolvedValueOnce({ ok: true, data: pending })
     .mockResolvedValue({
       ok: true,
-      data: { ...job, result: { cuts: [], outcome: 'no_silence' } },
+      data: { ...job, result: { silences: [], outcome: 'no_silence' } },
     });
   const apply = jest.fn();
   render(

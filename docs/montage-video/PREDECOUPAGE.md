@@ -44,7 +44,7 @@ Coûts et contraintes à conserver explicitement :
 - Les paramètres de visibilité/re-livraison et la DLQ sont partagés. La visibilité prévue de 3900 s protège les rendus longs mais peut retarder la reprise d’une analyse interrompue. Traiter cela dans le contrat de bail/réconciliation et mesurer les redélivrances, sans multiplier les échecs d’acquisition ou promettre une politique indépendante par type de job.
 - Mesurer charge mixte, temps en attente et durée de décodage audio sur les vrais lives. Ne réexaminer C que si un objectif de délai convenu ne tient pas avec cette capacité, ou si l’isolation d’exploitation devient nécessaire.
 
-Configuration proposée : `VIDEO_EDIT_SILENCE_NOISE_DB` et `VIDEO_EDIT_SILENCE_MIN_DURATION_SECONDS`. Valeurs initiales proposées **-35 dB et 0,8 s**, à calibrer sur les lives fournis. Les valeurs effectives sont validées et figées dans chaque job. Le point proposé est le milieu du silence ; ni le silence ni les images correspondantes ne sont retirés.
+L’analyse utilise WebRTC VAD pour repérer les pauses de parole malgré le bruit de fond. Le worker décode l’audio en mono à 16 kHz, l’analyse par trames de 20 ms et confirme la parole après cinq trames positives consécutives. Il conserve une marge de 150 ms près des zones de parole. `VIDEO_EDIT_SILENCE_MIN_DURATION_SECONDS` fixe la durée minimale d’une pause à 0,8 s par défaut. `VIDEO_EDIT_SILENCE_NOISE_DB` reste transmis aux anciens workers et ne règle pas WebRTC VAD. Chaque proposition indique le début et la fin du silence. Appliquer la proposition retire cet intervalle du montage, avec son audio et ses images.
 
 ## Ce que voit l’utilisateur pour 45 minutes
 
@@ -54,13 +54,13 @@ L’interface affiche successivement « Analyse en attente » puis « Recherche 
 
 Le suivi se fait par requêtes espacées sans chevauchement, avec reprise réseau. L’utilisateur peut quitter et rouvrir la page : le job continue et son dernier état est relu. Ce comportement doit être explicite à l’écran. Les limites de durée, taille et temps d’analyse sont à mesurer indépendamment du plafond de **45 minutes de montage rendu** : un original peut être plus long que le montage final.
 
-À la fin : liste des coupes proposées avec temps et sélection individuelle, « Appliquer les coupes sélectionnées » et « Ignorer ». Les points sont revalidés contre les passages locaux courants : ignorer les points dans une zone supprimée et désactiver toute combinaison produisant un passage trop court ou plus de 100 passages. L’application reste locale ; le PUT global et son verrou optimiste conservent leur rôle. Sans silence détecté, afficher « Aucun silence correspondant aux réglages n’a été détecté ».
+À la fin, l’éditeur affiche les intervalles en temps source et permet de les sélectionner individuellement. « Retirer les silences sélectionnés » enlève leurs portions encore présentes dans le montage. La sélection est refusée si elle ne touche plus de passage, si elle supprime tout le montage, si elle laisse un nouveau passage de moins de 5 secondes ou si elle dépasse 100 passages. L’application reste locale ; le PUT global et son verrou optimiste conservent leur rôle. Sans silence détecté, afficher « Aucun silence correspondant aux réglages n’a été détecté ».
 
 ## Stockage proposé
 
-La migration `1795000000000-AddVideoEditAnalysis` crée la table PostgreSQL `video_edit_analysis_job`, qui conserve : vidéo, demandeur, type d’analyse, identité de la source (clé, taille et ETag), paramètres effectifs, statut, progression, verrous/tentatives, dates, erreur éventuelle et résultat JSON des temps source proposés. Le résultat distingue notamment `no_audio`, `no_silence` et une liste de coupes. Aucun nouveau fichier vidéo ni brouillon de montage n’est produit.
+La migration `1795000000000-AddVideoEditAnalysis` crée la table PostgreSQL `video_edit_analysis_job`, qui conserve : vidéo, demandeur, type d’analyse, identité de la source (clé, taille et ETag), paramètres effectifs, statut, progression, verrous/tentatives, dates, erreur éventuelle et résultat JSON des temps source proposés. Le résultat distingue notamment `no_audio`, `no_silence` et une liste d’intervalles avec début et fin. Aucun nouveau fichier vidéo ni brouillon de montage n’est produit.
 
-Le frontend lit le résultat via une route protégée de suivi ; il ne le stocke pas comme montage. Une analyse n’est réutilisable que si l’original et les paramètres correspondent. Les résultats sont mis en cache 24 h après leur achèvement, puis nettoyés ; suppression en cascade si la vidéo est supprimée. Le cache est invalidé si clé, ETag, taille ou réglages de détection changent.
+Le frontend lit le résultat via une route protégée de suivi ; il ne le stocke pas comme montage. Une analyse n’est réutilisable que si l’original et les paramètres correspondent. Les résultats contenant les bornes des silences sont mis en cache 24 h après leur achèvement, puis nettoyés ; suppression en cascade si la vidéo est supprimée. Le cache est invalidé si la clé, l’ETag, la taille, la durée minimale ou la version du détecteur change. Les anciens résultats du détecteur de volume nécessitent une nouvelle analyse.
 
 Contrat API : `POST /api/videos/:videoId/edit/silence-analysis` (202 et identifiant), `GET /api/videos/:videoId/edit/silence-analysis/:jobId` (état/résultat), `GET /api/videos/:videoId/edit/silence-analysis` pour le dernier job et la reprise. Ces routes n’exigent pas un montage préexistant et appliquent les droits de `getEditableVideo`.
 
@@ -70,7 +70,7 @@ Les vrais lives seront fournis plus tard par l’utilisateur : 2 ou 3 enregistre
 
 Mesurer un live de 45 minutes avant de fixer timeout, mémoire/disque et estimation d’attente. Couvrir aussi : aucune piste audio, parole continue, silence en début/fin, coupes proches, plus de 99 points, changements locaux pendant l’analyse, source modifiée, reprise réseau et droits d’accès.
 
-Référence primaire : [FFmpeg silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect).
+Référence du détecteur [WebRTC VAD](https://github.com/dpirch/libfvad).
 
 ## Configuration et délai maximal
 
@@ -80,6 +80,7 @@ Backend :
 # false par défaut ; activer seulement après mise à jour de tous les workers
 VIDEO_EDIT_ANALYSIS_ENABLED=false
 VIDEO_EDIT_ANALYSIS_TIMEOUT_MS=300000
+# Compatibilité des jobs avec les anciens workers à seuil de volume
 VIDEO_EDIT_SILENCE_NOISE_DB=-35
 VIDEO_EDIT_SILENCE_MIN_DURATION_SECONDS=0.8
 ```

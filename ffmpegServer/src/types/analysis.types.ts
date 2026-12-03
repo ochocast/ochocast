@@ -1,5 +1,6 @@
 /** Wire contract mirrored in backend/src/video-edits/domain/videoEditAnalysis.ts. */
 export interface AnalysisSettings {
+  /** Legacy job settings retained while older workers can still claim. */
   noiseDb: number;
   minSilenceSeconds: number;
   timeoutMs: number;
@@ -17,10 +18,15 @@ export interface AnalysisJob extends AnalysisMessage {
   duration: number;
   settings: AnalysisSettings;
 }
+export interface SilenceRange {
+  start: number;
+  end: number;
+}
 export interface AnalysisResult {
   jobId: string;
   success: boolean;
-  cuts?: number[];
+  detector?: 'webrtc-vad';
+  silences?: SilenceRange[];
   duration?: number;
   outcome?: 'cuts' | 'no_silence' | 'no_audio';
   error?: string;

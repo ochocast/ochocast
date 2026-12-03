@@ -27,10 +27,10 @@ const signed = (job: unknown) => ({
     .update(JSON.stringify(job))
     .digest('hex'),
 });
-test('generated videos with silences, continuous audio, and no audio', async () => {
+test('detects pauses with surrounding audio, continuous background noise, and no audio track', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'ochocast-silence-test-'));
   try {
-    for (const kind of ['silence', 'continuous', 'no_audio']) {
+    for (const kind of ['silence', 'background', 'no_audio']) {
       const file = path.join(dir, kind + '.mkv');
       const args = [
         '-hide_banner',
@@ -48,7 +48,7 @@ test('generated videos with silences, continuous audio, and no audio', async () 
           '-i',
           kind === 'silence'
             ? 'aevalsrc=if(between(t\\,3\\,9)\\,0\\,0.2*sin(2*PI*440*t)):s=16000:d=12'
-            : 'sine=frequency=440:sample_rate=16000:duration=12',
+            : 'anoisesrc=color=pink:amplitude=0.14:duration=12:seed=41:r=16000',
         );
       args.push(
         '-c:v',
@@ -68,9 +68,10 @@ test('generated videos with silences, continuous audio, and no audio', async () 
       );
       if (kind === 'silence') {
         assert.equal(result.outcome, 'cuts');
-        assert.equal(result.cuts.length, 1);
-        assert.ok(Math.abs(result.cuts[0] - 6) < 0.05);
-        assert.ok(result.cuts.every((c) => c >= 5 && c <= result.duration - 5));
+        assert.equal(result.silences.length, 1);
+        const [pause] = result.silences;
+        assert.ok(pause.start > 3 && pause.start < 3.8);
+        assert.ok(pause.end > 8.2 && pause.end < 9);
         assert.ok(progress.length > 0);
         const stricter = await analyzeFile(
           file,
@@ -78,20 +79,23 @@ test('generated videos with silences, continuous audio, and no audio', async () 
           new AbortController().signal,
         );
         assert.equal(stricter.outcome, 'no_silence');
+      } else if (kind === 'background') {
+        const old = await exec(process.env.FFMPEG_PATH || 'ffmpeg', [
+          '-i',
+          file,
+          '-vn',
+          '-af',
+          'silencedetect=noise=-35dB:d=0.8',
+          '-f',
+          'null',
+          '-',
+        ]);
+        assert.doesNotMatch(old.stderr, /silence_start:/);
+        assert.equal(result.outcome, 'cuts');
+        assert.ok(result.silences.some(({ start, end }) => end - start >= 5));
       } else {
-        if (kind === 'continuous') {
-          const louderThreshold = await analyzeFile(
-            file,
-            { ...settings, noiseDb: -5 },
-            new AbortController().signal,
-          );
-          assert.equal(louderThreshold.outcome, 'cuts');
-        }
-        assert.deepEqual(result.cuts, []);
-        assert.equal(
-          result.outcome,
-          kind === 'no_audio' ? 'no_audio' : 'no_silence',
-        );
+        assert.deepEqual(result.silences, []);
+        assert.equal(result.outcome, 'no_audio');
       }
     }
   } finally {

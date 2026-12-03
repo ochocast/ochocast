@@ -16,7 +16,7 @@ afterEach(() =>
     else process.env[k] = before[k];
   }),
 );
-it('defaults to a five-minute processing budget and configurable noise/silence thresholds', () => {
+it('defaults to a five-minute processing budget and a configurable pause duration and a legacy noise setting', () => {
   expect(analysisSettings()).toEqual({
     noiseDb: -35,
     minSilenceSeconds: 0.8,
@@ -41,12 +41,11 @@ it.each([
   expect(() => analysisSettings()).toThrow();
 });
 it('cache fingerprint changes with original identity or detection parameters', () => {
-  const base = analysisFingerprint('source', 'etag', 100, -35, 0.8);
+  const base = analysisFingerprint('source', 'etag', 100, 0.8);
   for (const next of [
-    analysisFingerprint('source', 'new', 100, -35, 0.8),
-    analysisFingerprint('source', 'etag', 101, -35, 0.8),
-    analysisFingerprint('source', 'etag', 100, -40, 0.8),
-    analysisFingerprint('source', 'etag', 100, -35, 1.2),
+    analysisFingerprint('source', 'new', 100, 0.8),
+    analysisFingerprint('source', 'etag', 101, 0.8),
+    analysisFingerprint('source', 'etag', 100, 1.2),
   ])
     expect(next).not.toBe(base);
 });

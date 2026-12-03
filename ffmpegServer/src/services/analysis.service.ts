@@ -15,33 +15,32 @@ import {
   AnalysisJob,
   AnalysisResult,
   AnalysisSettings,
+  SilenceRange,
 } from '../types/analysis.types';
 import { PermanentJobError } from '../types/job.types';
 import { maxSourceBytes } from './transcoding.service';
+import { createVoiceActivity, VOICE_SAMPLE_RATE } from './voice-activity';
 
 type Detection = {
   duration: number;
-  cuts: number[];
+  silences: SilenceRange[];
   outcome: 'cuts' | 'no_audio' | 'no_silence';
 };
-function processOutput(
+async function processOutput(
   command: string,
   args: string[],
   signal: AbortSignal,
-  output: (kind: 'stdout' | 'stderr', chunk: string) => void,
+  output: (chunk: Buffer) => void,
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      signal,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let errorTail = '';
-    child.stdout.on('data', (chunk) => output('stdout', chunk.toString()));
-    child.stderr.on('data', (chunk) => {
-      const text = chunk.toString();
-      errorTail = (errorTail + text).slice(-2000);
-      output('stderr', text);
-    });
+  const child = spawn(command, args, {
+    signal,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let errorTail = '';
+  child.stderr.on('data', (chunk) => {
+    errorTail = (errorTail + chunk.toString()).slice(-2000);
+  });
+  const completed = new Promise<void>((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code) =>
       code === 0
@@ -56,6 +55,15 @@ function processOutput(
           ),
     );
   });
+  const readOutput = async () => {
+    for await (const chunk of child.stdout) output(chunk);
+  };
+  try {
+    await Promise.all([completed, readOutput()]);
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
 }
 /** Pure file analysis for generated fixtures as well as the S3-backed worker. */
 export async function analyzeFile(
@@ -77,8 +85,8 @@ export async function analyzeFile(
       input,
     ],
     signal,
-    (kind, text) => {
-      if (kind === 'stdout') probeText = (probeText + text).slice(-1024 * 1024);
+    (chunk) => {
+      probeText = (probeText + chunk.toString()).slice(-1024 * 1024);
     },
   );
   let probe: {
@@ -101,76 +109,56 @@ export async function analyzeFile(
       'Source duration or video stream missing',
     );
   if (!probe.streams.some((s) => s.codec_type === 'audio'))
-    return { duration, cuts: [], outcome: 'no_audio' };
-  const cuts: number[] = [];
-  let silenceStart: number | undefined,
-    stderr = '',
-    stdout = '';
-  const propose = (end: number) => {
-    if (silenceStart === undefined) return;
-    const cut =
-      Math.round(((silenceStart + Math.min(end, duration)) / 2) * 1000) / 1000;
-    if (
-      cuts.length < 99 &&
-      cut >= 5 &&
-      cut <= duration - 5 &&
-      (!cuts.length || cut - cuts[cuts.length - 1] >= 5)
-    )
-      cuts.push(cut);
-    silenceStart = undefined;
-  };
-  onProgress(0);
-  await processOutput(
-    process.env.FFMPEG_PATH || 'ffmpeg',
-    [
-      '-hide_banner',
-      '-nostdin',
-      '-nostats',
-      '-threads',
-      '1',
-      '-i',
-      input,
-      '-map',
-      '0:a:0',
-      '-vn',
-      '-sn',
-      '-dn',
-      '-af',
-      `silencedetect=noise=${settings.noiseDb}dB:d=${settings.minSilenceSeconds}`,
-      '-progress',
-      'pipe:1',
-      '-stats_period',
-      '1',
-      '-f',
-      'null',
-      '-',
-    ],
-    signal,
-    (kind, text) => {
-      if (kind === 'stderr') {
-        stderr += text;
-        const lines = stderr.split(/[\r\n]/);
-        stderr = (lines.pop() || '').slice(-8192);
-        for (const line of lines) {
-          const start = /silence_start:\s*([\d.]+)/.exec(line);
-          if (start) silenceStart = Number(start[1]);
-          const end = /silence_end:\s*([\d.]+)/.exec(line);
-          if (end) propose(Number(end[1]));
-        }
-      } else {
-        stdout += text;
-        const lines = stdout.split('\n');
-        stdout = (lines.pop() || '').slice(-8192);
-        for (const line of lines) {
-          const match = /^out_time_us=(\d+)/.exec(line);
-          if (match) onProgress(Math.min(duration, Number(match[1]) / 1e6));
-        }
-      }
-    },
+    return { duration, silences: [], outcome: 'no_audio' };
+  const activity = await createVoiceActivity(
+    duration,
+    settings.minSilenceSeconds,
+    onProgress,
   );
-  if (silenceStart !== undefined) propose(duration);
-  onProgress(duration);
-  return { duration, cuts, outcome: cuts.length ? 'cuts' : 'no_silence' };
+  try {
+    onProgress(0);
+    await processOutput(
+      process.env.FFMPEG_PATH || 'ffmpeg',
+      [
+        '-hide_banner',
+        '-nostdin',
+        '-nostats',
+        '-v',
+        'error',
+        '-threads',
+        '1',
+        '-i',
+        input,
+        '-map',
+        '0:a:0',
+        '-vn',
+        '-sn',
+        '-dn',
+        '-af',
+        `aresample=${VOICE_SAMPLE_RATE}:async=1:first_pts=0`,
+        '-ac',
+        '1',
+        '-ar',
+        String(VOICE_SAMPLE_RATE),
+        '-f',
+        's16le',
+        'pipe:1',
+      ],
+      signal,
+      activity.write,
+    );
+    const silences = activity.finish();
+    onProgress(duration);
+    if (silences === null)
+      return { duration, silences: [], outcome: 'no_audio' };
+    return {
+      duration,
+      silences,
+      outcome: silences.length ? 'cuts' : 'no_silence',
+    };
+  } finally {
+    activity.close();
+  }
 }
 export class AnalysisService {
   constructor(private readonly s3: S3Client) {}
@@ -261,18 +249,20 @@ export class AnalysisService {
         signal,
         onProgress,
       );
-      // The editing API may round the source duration down. Suggestions must
-      // leave five seconds inside that editable interval too.
-      const cuts = detection.cuts.filter((cut) => cut <= job.duration - 5);
+      // The editable interval can end slightly before the file duration.
+      const silences = detection.silences
+        .filter(({ start }) => start < job.duration)
+        .map(({ start, end }) => ({ start, end: Math.min(end, job.duration) }));
       return {
         jobId: job.jobId,
         success: true,
         ...detection,
-        cuts,
+        detector: 'webrtc-vad',
+        silences,
         outcome:
           detection.outcome === 'no_audio'
             ? 'no_audio'
-            : cuts.length
+            : silences.length
               ? 'cuts'
               : 'no_silence',
       };
