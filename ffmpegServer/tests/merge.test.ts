@@ -458,3 +458,29 @@ test('merge mode serves the root and /merge, not /transcode', async () => {
     server.close();
   }
 });
+
+test('normalize asks for a constant frame rate with -fps_mode, which FFmpeg 9 still accepts', async (t) => {
+  const calls: string[][] = [];
+  t.mock.method(
+    steps,
+    'runProcess',
+    async (_command: string, args: string[]) => {
+      calls.push(args);
+      return { stdout: '', stderr: '' };
+    },
+  );
+  for (const hasAudio of [true, false]) {
+    await steps.normalize.call(
+      new MergeService({} as S3Client),
+      'in.mp4',
+      'out.mp4',
+      hasAudio,
+      new AbortController().signal,
+    );
+  }
+  for (const args of calls) {
+    assert.equal(args[args.indexOf('-fps_mode') + 1], 'cfr');
+    assert.ok(!args.includes('-vsync'), '-vsync was removed in FFmpeg 9');
+  }
+  assert.equal(calls.length, 2);
+});
