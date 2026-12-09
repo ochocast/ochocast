@@ -316,8 +316,11 @@ const VideoMedia: FC = () => {
     if (positionedVideoId.current !== videoId) {
       positionedVideoId.current = videoId ?? null;
       const start = parseStartTime(
-        startParam,
-        player.getDuration() || video?.duration || null,
+        video?.edited && searchQuery ? null : startParam,
+        player.getDuration() ||
+          video?.renderedDuration ||
+          video?.duration ||
+          null,
       );
       if (start !== null) {
         // No autoplay: browsers block it with sound.
@@ -969,30 +972,34 @@ const VideoMedia: FC = () => {
 
           {/* Barre des passages, sous le lecteur */}
           <div className={styles.stripArea}>
-            <PassageStrip
-              duration={
-                playerDuration > 0 ? playerDuration : video.duration || null
-              }
-              passages={passages}
-              currentTime={currentTime}
-              isTouch={isTouch}
-              onSeek={handleSeek}
-            />
+            {!video.edited && (
+              <PassageStrip
+                duration={
+                  playerDuration > 0 ? playerDuration : video.duration || null
+                }
+                passages={passages}
+                currentTime={currentTime}
+                isTouch={isTouch}
+                onSeek={handleSeek}
+              />
+            )}
           </div>
         </div>
 
         {/* Panneau Transcription */}
         <div className={styles.panelArea}>
-          <TranscriptPanel
-            videoId={video.id}
-            initialQuery={searchQuery}
-            currentTime={currentTime}
-            transcriptionStatus={video.transcription_status || ''}
-            onSeek={handleSeek}
-            onMatchesChange={setPassages}
-            // A transcript that arrives while the page stays open is read.
-            refreshKey={`${video.transcription_status ?? ''} ${subtitleUrl ?? ''}`}
-          />
+          {!video.edited && (
+            <TranscriptPanel
+              videoId={video.id}
+              initialQuery={searchQuery}
+              currentTime={currentTime}
+              transcriptionStatus={video.transcription_status || ''}
+              onSeek={handleSeek}
+              onMatchesChange={setPassages}
+              // A transcript that arrives while the page stays open is read.
+              refreshKey={`${video.transcription_status ?? ''} ${subtitleUrl ?? ''}`}
+            />
+          )}
         </div>
 
         <div className={styles.infoColumn}>

@@ -315,13 +315,33 @@ describe('VideoMedia', () => {
 
     // The page injects the track into the media element: no query reaches it.
     expect(player.innerHTML).toContain(`src="${subtitleUrl}"`);
-    // Translated: the test renders translation keys.
-    expect(player.innerHTML).toContain('label="subtitleTrackFrench"');
+    expect(player.innerHTML).toContain('label="Français"');
     expect(getMedia).toHaveBeenCalledTimes(1);
     // The panel reads the transcript again.
     expect(getTranscript).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Transcription en préparation')).toBeNull();
     expect(screen.getByTestId('transcript-list')).toBeInTheDocument();
+  });
+
+  it('uses the rendered duration and hides the original transcript on an edit', async () => {
+    mockSearch = '?t=60&q=kubernetes';
+    (getVideo as jest.Mock).mockResolvedValue({
+      ok: true,
+      data: [{ ...video, edited: true, renderedDuration: 135 }],
+    });
+    (getSubtitle as jest.Mock).mockResolvedValue({
+      ok: true,
+      data: { url: 'https://bucket.example/A/original.vtt' },
+    });
+
+    render(<VideoMedia />);
+    await settle();
+
+    expect(screen.getByText('Modifiée')).toBeInTheDocument();
+    expect(screen.getByText('02:15')).toBeInTheDocument();
+    expect(screen.getByTestId('player').innerHTML).not.toContain('<track');
+    expect(getTranscript).not.toHaveBeenCalled();
+    expect(mockSeekTo).not.toHaveBeenCalled();
   });
 
   const advance = async (...delays: number[]) => {
@@ -478,10 +498,12 @@ describe('VideoMedia', () => {
 
     expect(getMedia).toHaveBeenCalledTimes(mediaReads);
     expect(screen.queryByTestId('player')).toBeNull();
-    expect(screen.getByText('errorLoadingVideo')).toBeInTheDocument();
+    expect(
+      screen.getByText('Erreur lors du chargement de la vidéo'),
+    ).toBeInTheDocument();
 
     mockSigninSilent.mockResolvedValue({ access_token: 'fresh-token' });
-    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
     await settle();
     expect(screen.getByTestId('player')).toHaveAttribute(
       'data-url',

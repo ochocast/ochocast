@@ -18,8 +18,8 @@ import { RecordingModule } from './recording/recording.module';
 import { QueueModule } from './queue/queue.module';
 import { HealthController } from './health/health.controller';
 import { TranscriptionModule } from './transcription/transcription.module';
-import { SearchModule } from './search/search.module';
 import { VideoEditsModule } from './video-edits/video-edits.module';
+import { SearchModule } from './search/search.module';
 
 @Module({
   imports: [
@@ -50,8 +50,8 @@ import { VideoEditsModule } from './video-edits/video-edits.module';
     RecordingModule,
     QueueModule,
     TranscriptionModule,
-    SearchModule,
     VideoEditsModule,
+    SearchModule,
   ],
   controllers: [HealthController],
 })

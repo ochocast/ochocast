@@ -155,6 +155,25 @@ integration('PostgresSearchGateway.search (fixture of annexe A)', () => {
     }
   }
 
+  it('returns the active edit and its duration for a result card', async () => {
+    const editId = randomUUID();
+    await db.query(
+      `INSERT INTO video_edit (id, "videoId", render_status, rendered_media_id, rendered_duration)
+       VALUES ($1, $2, 'ready', 'rendered.m3u8', 135.5)`,
+      [editId, ids.k8s],
+    );
+    try {
+      const result = await search('kubernetes');
+      expect(hitOf(result, 'k8s').video).toMatchObject({
+        edited: true,
+        duration: 2712,
+        renderedDuration: 135.5,
+      });
+    } finally {
+      await db.query('DELETE FROM video_edit WHERE id = $1', [editId]);
+    }
+  });
+
   it('k8s is found by kubernetes in title, tags and transcript', async () => {
     const result = await search('kubernetes');
 
@@ -168,6 +187,8 @@ integration('PostgresSearchGateway.search (fixture of annexe A)', () => {
       title: 'Déployer une plateforme vidéo sur Kubernetes',
       miniature_id: 'image.jpg',
       duration: 2712,
+      edited: false,
+      renderedDuration: null,
       views: 0,
       createdAt: expect.any(Date),
       creator: {
