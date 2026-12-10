@@ -19,16 +19,19 @@ RUN npm run build
 # Runtime stage
 FROM node:22-alpine
 
-# Install FFmpeg and other runtime dependencies
-RUN apk add --no-cache ffmpeg
+# Install FFmpeg and other runtime dependencies. The upgrade takes the Alpine security fixes
+# published since the base image was built.
+RUN apk upgrade --no-cache && apk add --no-cache ffmpeg
 
 WORKDIR /app
 
 # Copy package files
 COPY package*.json ./
 
-# Install production dependencies only
-RUN npm ci --omit=dev
+# Install production dependencies only, then drop npm: the worker starts with node, and the npm
+# bundled with the base image carries a vulnerable cross-spawn (CVE-2026-137199).
+RUN npm ci --omit=dev && npm cache clean --force \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 # Copy built application from builder
 COPY --from=builder /app/dist ./dist
