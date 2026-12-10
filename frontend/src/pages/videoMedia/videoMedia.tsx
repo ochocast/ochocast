@@ -1,3 +1,5 @@
+import RevertVideoButton from '../videoEdit/RevertVideoButton';
+import { formatTime } from '../videoEdit/editorState';
 // videoMedia.tsx
 import React, { useEffect, useMemo, useState, FC, useRef } from 'react';
 import styles from './videoMedia.module.css';
@@ -15,6 +17,8 @@ import {
   getVideoSuggestions,
   incrementVideoViews,
 } from '../../utils/api';
+import { renewSession } from '../../utils/session';
+import { useAuth } from 'react-oidc-context';
 import {
   Link,
   useLocation,
@@ -165,6 +169,10 @@ const VideoMedia: FC = () => {
   )?.id;
 
   const location = useLocation();
+  // Read through a ref: a token renewal must not reload the whole page.
+  const auth = useAuth();
+  const authRef = useRef(auth);
+  authRef.current = auth;
   const [isFavorite, setIsFavorite] = useState<boolean>(false);
   const [toast, setToast] = useState<{
     message: string;
@@ -308,8 +316,11 @@ const VideoMedia: FC = () => {
     if (positionedVideoId.current !== videoId) {
       positionedVideoId.current = videoId ?? null;
       const start = parseStartTime(
-        startParam,
-        player.getDuration() || video?.duration || null,
+        video?.edited && searchQuery ? null : startParam,
+        player.getDuration() ||
+          video?.renderedDuration ||
+          video?.duration ||
+          null,
       );
       if (start !== null) {
         // No autoplay: browsers block it with sound.
@@ -391,6 +402,22 @@ const VideoMedia: FC = () => {
       }
       // An unknown video ends on the not-found page.
       const currentVideo = firstVideo(videoRes);
+
+      // A ready video always has a media URL. A failed read (an expired
+      // session answers 401) is retried once with a renewed token, then the
+      // page offers a reload instead of an empty player.
+      let mediaUrl = urlOf(mediaRes);
+      if (!mediaUrl && currentVideo?.transcoding_status === 'ready') {
+        if (await renewSession(() => authRef.current.signinSilent()))
+          mediaUrl = urlOf(await getMedia(videoId));
+        if (!mediaUrl) {
+          setVideo(currentVideo);
+          setLoadFailed(true);
+          setIsLoading(false);
+          return;
+        }
+      }
+
       setVideo(currentVideo);
       if (currentVideo) {
         const suggestionsRes = await getVideoSuggestions(currentVideo.id);
@@ -399,10 +426,10 @@ const VideoMedia: FC = () => {
       }
 
       // A pending upload has no media yet: its poll below sets it.
-      setUrl(urlOf(mediaRes) ?? '');
+      setUrl(mediaUrl ?? '');
 
       // Without a subtitle URL, the transcript poll below can start.
-      setSubtitleUrl(urlOf(subtitleRes));
+      setSubtitleUrl(currentVideo?.edited ? null : urlOf(subtitleRes));
 
       const comments: CommentObject[] = Array.isArray(commentsRes?.data)
         ? commentsRes.data
@@ -485,6 +512,7 @@ const VideoMedia: FC = () => {
   useEffect(() => {
     if (
       !videoId ||
+      video?.edited ||
       subtitleUrl ||
       !['pending', 'processing'].includes(video?.transcription_status || '')
     )
@@ -510,7 +538,7 @@ const VideoMedia: FC = () => {
       cancelled = true;
       window.clearInterval(poll);
     };
-  }, [videoId, subtitleUrl, video?.transcription_status]);
+  }, [videoId, subtitleUrl, video?.transcription_status, video?.edited]);
 
   // ReactPlayer creates tracks when it mounts, but a transcript may arrive later.
   useEffect(() => {
@@ -524,9 +552,9 @@ const VideoMedia: FC = () => {
       track = document.createElement('track');
       track.kind = 'subtitles';
       track.srclang = 'fr';
-      track.label = 'Français';
       element.appendChild(track);
     }
+    track.label = 'Français';
     if (track.src !== subtitleUrl) track.src = subtitleUrl;
   }, [subtitleUrl]);
 
@@ -764,7 +792,8 @@ const VideoMedia: FC = () => {
             views={vid.views}
             createdAt={vid.createdAt.toString()}
             tags={vid.tags.map((tag) => tag.name)}
-            duration={vid.duration}
+            edited={vid.edited}
+            duration={vid.renderedDuration ?? vid.duration}
           />
         </div>
       )),
@@ -791,7 +820,13 @@ const VideoMedia: FC = () => {
   const currentUserId = backendUser
     ? JSON.parse(backendUser)?.id || null
     : null;
-  const canEdit = currentUserId === video.creator.id;
+  const canEdit =
+    currentUserId === video.creator.id ||
+    ['admin', 'administrator'].includes(
+      currentUser?.role ||
+        (backendUser ? JSON.parse(backendUser)?.role : '') ||
+        '',
+    );
 
   const handleProfileClick = () => {
     const uname = video.creator?.username || video.creator.firstName;
@@ -937,30 +972,34 @@ const VideoMedia: FC = () => {
 
           {/* Barre des passages, sous le lecteur */}
           <div className={styles.stripArea}>
-            <PassageStrip
-              duration={
-                playerDuration > 0 ? playerDuration : video.duration || null
-              }
-              passages={passages}
-              currentTime={currentTime}
-              isTouch={isTouch}
-              onSeek={handleSeek}
-            />
+            {!video.edited && (
+              <PassageStrip
+                duration={
+                  playerDuration > 0 ? playerDuration : video.duration || null
+                }
+                passages={passages}
+                currentTime={currentTime}
+                isTouch={isTouch}
+                onSeek={handleSeek}
+              />
+            )}
           </div>
         </div>
 
         {/* Panneau Transcription */}
         <div className={styles.panelArea}>
-          <TranscriptPanel
-            videoId={video.id}
-            initialQuery={searchQuery}
-            currentTime={currentTime}
-            transcriptionStatus={video.transcription_status || ''}
-            onSeek={handleSeek}
-            onMatchesChange={setPassages}
-            // A transcript that arrives while the page stays open is read.
-            refreshKey={`${video.transcription_status ?? ''} ${subtitleUrl ?? ''}`}
-          />
+          {!video.edited && (
+            <TranscriptPanel
+              videoId={video.id}
+              initialQuery={searchQuery}
+              currentTime={currentTime}
+              transcriptionStatus={video.transcription_status || ''}
+              onSeek={handleSeek}
+              onMatchesChange={setPassages}
+              // A transcript that arrives while the page stays open is read.
+              refreshKey={`${video.transcription_status ?? ''} ${subtitleUrl ?? ''}`}
+            />
+          )}
         </div>
 
         <div className={styles.infoColumn}>
@@ -968,8 +1007,17 @@ const VideoMedia: FC = () => {
           <section className={styles.titleBlock}>
             <div className={styles.titleLeft}>
               <h2 className={styles.video_title}>{video.title}</h2>
+              <div className={styles.titleMeta}>
+                {video.edited && <span>{t('videoEdit.edited')}</span>}
+                {typeof (video.renderedDuration ?? video.duration) ===
+                  'number' && (
+                  <span>
+                    {formatTime(video.renderedDuration ?? video.duration ?? 0)}
+                  </span>
+                )}
+              </div>
               <div className={styles.tagList}>
-                <span className={styles.tagLabel}>Tags :</span>
+                <span className={styles.tagLabel}>{t('tagsLabel')}</span>
                 {video.tags?.map((tag, id) => (
                   <Tag key={id} content={tag.name} />
                 ))}
@@ -996,6 +1044,17 @@ const VideoMedia: FC = () => {
 
               {canEdit && (
                 <div className={styles.titleActions}>
+                  <Button
+                    type={ButtonType.secondary}
+                    label={t('videoEdit.editAction')}
+                    onClick={() => navigate(`/video/${video.id}/edit`)}
+                  />
+                  {video.edited && (
+                    <RevertVideoButton
+                      videoId={video.id}
+                      onReverted={() => setReloads((n) => n + 1)}
+                    />
+                  )}
                   <Button
                     type={ButtonType.primary}
                     label={t('modifyVideo')}

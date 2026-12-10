@@ -19,9 +19,9 @@ RUN npm run build
 # Runtime stage
 FROM node:22-alpine
 
-# Install FFmpeg and other runtime dependencies. The upgrade takes the Alpine security fixes
-# published since the base image was built.
-RUN apk upgrade --no-cache && apk add --no-cache ffmpeg
+# Install FFmpeg and other runtime dependencies (font-dejavu: texts of rendered montages). The
+# upgrade takes the Alpine security fixes published since the base image was built.
+RUN apk upgrade --no-cache && apk add --no-cache ffmpeg font-dejavu
 
 WORKDIR /app
 

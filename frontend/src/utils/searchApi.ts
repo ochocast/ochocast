@@ -18,6 +18,8 @@ export interface SearchVideo {
   title: string;
   miniature_id: string;
   duration: number;
+  edited?: boolean;
+  renderedDuration?: number | null;
   views: number;
   createdAt: string;
   creator: {
