@@ -1,5 +1,5 @@
 # Stage 1: Build stage
-FROM node:20-alpine AS builder
+FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS builder
 
 WORKDIR /usr/src/app
 
@@ -16,7 +16,7 @@ COPY . .
 RUN npm run build
 
 # Stage 2: Production stage
-FROM node:20-alpine
+FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
 
 ENV NODE_ENV=production
 
@@ -27,6 +27,10 @@ COPY package*.json ./
 
 # Install only production dependencies
 RUN npm ci --only=production
+
+# The npm bundled with Node 20 carries vulnerable copies of tar and cross-spawn. Replace it;
+# npm must stay, the start command below runs the migrations through it.
+RUN npm install -g npm@11.21.3 && npm cache clean --force
 
 # Copy built assets from builder stage
 COPY --from=builder /usr/src/app/dist ./dist
