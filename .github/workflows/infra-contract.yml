@@ -15,10 +15,16 @@ jobs:
   contract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # No token left in .git/config: the template's script runs next to it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The template's main, not a pinned commit: the contract is what deployments provide today. A
+      # run is not repeated when the template changes; re-run it (or push) after its pull request merges.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ochocast/ochocast-deploy
           path: .ochocast-deploy
+          persist-credentials: false
       - run: python3 .ochocast-deploy/contract/check.py . | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash -o pipefail {0}
