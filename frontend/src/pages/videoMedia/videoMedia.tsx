@@ -554,9 +554,9 @@ const VideoMedia: FC = () => {
       track.srclang = 'fr';
       element.appendChild(track);
     }
-    track.label = t('subtitleTrackFrench');
+    track.label = 'Français';
     if (track.src !== subtitleUrl) track.src = subtitleUrl;
-  }, [subtitleUrl, t]);
+  }, [subtitleUrl]);
 
   const handleReplyClick = (index: number) => {
     const parent = commentaryList.filter((c) => c.parentid === null)[index];
@@ -890,7 +890,7 @@ const VideoMedia: FC = () => {
                               kind: 'subtitles',
                               src: subtitleUrl,
                               srcLang: 'fr',
-                              label: t('subtitleTrackFrench'),
+                              label: 'Français',
                               default: false,
                             },
                           ]
