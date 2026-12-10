@@ -15,6 +15,11 @@ import { getTranscript, TranscriptResult } from '../../utils/searchApi';
 import VideoMedia from './videoMedia';
 import '../../testUtils/initTestI18n';
 
+const mockSigninSilent = jest.fn();
+jest.mock('react-oidc-context', () => ({
+  useAuth: () => ({ signinSilent: mockSigninSilent }),
+}));
+
 // Jest here cannot load react-router 7 (package exports): the route is
 // stubbed.
 let mockSearch = '';
@@ -214,6 +219,7 @@ beforeEach(() => {
     .mockResolvedValue({ ok: true, data: sourceUrl(2) });
   window.scrollTo = jest.fn();
   sessionStorage.clear();
+  localStorage.clear();
   mockSearch = '';
   mockVideoId = 'A';
   mockPlayerDuration = 2712;
@@ -315,6 +321,27 @@ describe('VideoMedia', () => {
     expect(getTranscript).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Transcription en préparation')).toBeNull();
     expect(screen.getByTestId('transcript-list')).toBeInTheDocument();
+  });
+
+  it('uses the rendered duration and hides the original transcript on an edit', async () => {
+    mockSearch = '?t=60&q=kubernetes';
+    (getVideo as jest.Mock).mockResolvedValue({
+      ok: true,
+      data: [{ ...video, edited: true, renderedDuration: 135 }],
+    });
+    (getSubtitle as jest.Mock).mockResolvedValue({
+      ok: true,
+      data: { url: 'https://bucket.example/A/original.vtt' },
+    });
+
+    render(<VideoMedia />);
+    await settle();
+
+    expect(screen.getByText('Modifiée')).toBeInTheDocument();
+    expect(screen.getByText('02:15')).toBeInTheDocument();
+    expect(screen.getByTestId('player').innerHTML).not.toContain('<track');
+    expect(getTranscript).not.toHaveBeenCalled();
+    expect(mockSeekTo).not.toHaveBeenCalled();
   });
 
   const advance = async (...delays: number[]) => {
@@ -422,6 +449,66 @@ describe('VideoMedia', () => {
     expect(
       screen.getByRole('button', { name: 'Réessayer' }),
     ).toBeInTheDocument();
+  });
+
+  // A page opened with an expired token gets 401 for the media of a ready
+  // video: the token is renewed once and the media read again.
+  it('renews an expired session once to read the media of a ready video', async () => {
+    const expired = { ok: false, status: 401, data: { statusCode: 401 } };
+    (getMedia as jest.Mock)
+      .mockReset()
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValue({ ok: true, data: sourceUrl(1) });
+    mockSigninSilent.mockResolvedValue({ access_token: 'fresh-token' });
+    localStorage.setItem(
+      'backendUser',
+      JSON.stringify({ id: 'viewer', token: 'expired-token' }),
+    );
+    render(<VideoMedia />);
+    await settle();
+
+    expect(mockSigninSilent).toHaveBeenCalledTimes(1);
+    // The next requests carry the renewed token.
+    expect(JSON.parse(localStorage.getItem('backendUser')!).token).toBe(
+      'fresh-token',
+    );
+    expect(getMedia).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('player')).toHaveAttribute(
+      'data-url',
+      sourceUrl(1),
+    );
+  });
+
+  // Never an empty player: when the media of a ready video still cannot be
+  // read, or the session cannot be renewed, the page offers a reload.
+  it.each([
+    ['the read fails again', { access_token: 'fresh-token' }, 2],
+    ['the session cannot be renewed', null, 1],
+  ])('offers a reload when %s', async (_case, renewed, mediaReads) => {
+    const expired = { ok: false, status: 401, data: { statusCode: 401 } };
+    (getMedia as jest.Mock)
+      .mockReset()
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValue({ ok: true, data: sourceUrl(1) });
+    if (renewed) mockSigninSilent.mockResolvedValue(renewed);
+    else mockSigninSilent.mockRejectedValue(new Error('login_required'));
+    render(<VideoMedia />);
+    await settle();
+
+    expect(getMedia).toHaveBeenCalledTimes(mediaReads);
+    expect(screen.queryByTestId('player')).toBeNull();
+    expect(
+      screen.getByText('Erreur lors du chargement de la vidéo'),
+    ).toBeInTheDocument();
+
+    mockSigninSilent.mockResolvedValue({ access_token: 'fresh-token' });
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    await settle();
+    expect(screen.getByTestId('player')).toHaveAttribute(
+      'data-url',
+      sourceUrl(1),
+    );
   });
 
   it('shows the not-found page for an unknown video', async () => {

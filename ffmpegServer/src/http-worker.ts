@@ -1,3 +1,12 @@
+import { analysisSettings } from './types/analysis.types';
+import { AnalysisService } from './services/analysis.service';
+import { AnalysisBackendClient } from './serverless/analysis-backend-client';
+import { AnalysisRunner } from './serverless/analysis-runner';
+import {
+  parseEditEnvelope,
+  isAnalysis,
+  SharedEditMessage,
+} from './serverless/analysis-envelope';
 import 'dotenv/config';
 import { createServer, IncomingMessage } from 'node:http';
 import { createS3Client } from './config/s3.config';
@@ -11,6 +20,9 @@ import { parseMergeEnvelope } from './serverless/merge-envelope';
 import { MergeRunner } from './serverless/merge-runner';
 import { MergeService } from './services/merge.service';
 import { VideoTranscodingJob } from './types/job.types';
+import { RenderBackendClient } from './serverless/render-backend-client';
+import { RenderRunner } from './serverless/render-runner';
+import { RenderService, renderFontFile } from './services/render.service';
 
 async function readJson(request: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -148,31 +160,60 @@ function main() {
     throw new Error('Invalid TRANSCODING_JOB_TIMEOUT_MS (1000..3300000)');
   checkTranscodingSettings();
   const s3 = createS3Client();
-  // One image, two deployments: the transcoding container (default) and the
-  // merge container (US-3), each behind its own queue and trigger. A trigger
-  // always posts to the container root, so the mode is set by environment.
+  // One image, three deployments: the transcoding container (default), the
+  // merge container (US-3) and the montage render container, each behind its
+  // own queue and trigger. A trigger always posts to the container root, so
+  // the mode is set by environment.
   const mode = process.env.FFMPEG_WORKER_MODE || 'transcode';
-  if (mode !== 'transcode' && mode !== 'merge')
-    throw new Error('FFMPEG_WORKER_MODE must be transcode or merge');
+  if (mode !== 'transcode' && mode !== 'merge' && mode !== 'render')
+    throw new Error('FFMPEG_WORKER_MODE must be transcode, merge or render');
+  // A render without its font would fail every job with text: refuse to boot.
+  if (mode === 'render') {
+    renderFontFile();
+    if (analysisSettings().timeoutMs >= timeoutMs)
+      throw new Error('Analysis timeout must be shorter than render timeout');
+  }
   const { server, shutdown } =
-    mode === 'merge'
-      ? createWorkerServer(
-          new MergeRunner(
-            new MergeBackendClient(backendUrl, callbackSecret),
-            new MergeService(s3),
+    mode === 'render'
+      ? (() => {
+          const render = new RenderRunner(
+            new RenderBackendClient(backendUrl, callbackSecret),
+            new RenderService(s3),
             timeoutMs,
-          ),
-          dispatchSecret,
-          { parse: parseMergeEnvelope, alias: '/merge' },
-        )
-      : createWorkerServer(
-          new JobRunner(
-            new BackendClient(backendUrl, callbackSecret),
-            new JobProcessorService(s3),
-            timeoutMs,
-          ),
-          dispatchSecret,
-        );
+          );
+          const analysis = new AnalysisRunner(
+            new AnalysisBackendClient(backendUrl, callbackSecret),
+            new AnalysisService(s3),
+          );
+          return createWorkerServer<SharedEditMessage>(
+            {
+              run: (job, signal) =>
+                isAnalysis(job)
+                  ? analysis.run(job, signal)
+                  : render.run(job, signal),
+            },
+            dispatchSecret,
+            { parse: parseEditEnvelope, alias: '/render' },
+          );
+        })()
+      : mode === 'merge'
+        ? createWorkerServer(
+            new MergeRunner(
+              new MergeBackendClient(backendUrl, callbackSecret),
+              new MergeService(s3),
+              timeoutMs,
+            ),
+            dispatchSecret,
+            { parse: parseMergeEnvelope, alias: '/merge' },
+          )
+        : createWorkerServer(
+            new JobRunner(
+              new BackendClient(backendUrl, callbackSecret),
+              new JobProcessorService(s3),
+              timeoutMs,
+            ),
+            dispatchSecret,
+          );
   server.listen(Number(process.env.PORT || 8080), '0.0.0.0', () =>
     console.log(`HTTP ${mode} worker listening`),
   );

@@ -114,6 +114,7 @@ function filterSql(
 
 // Fields of a result card, for `v` (video_entity) and `creator` (user_entity).
 const CARD_COLUMNS = `v.id, v.title, v.miniature_id, coalesce(v.duration, 0) AS duration,
+  edit.rendered_media_id IS NOT NULL AS edited, edit.rendered_duration,
   v.views, v."createdAt", creator.id AS creator_id, creator.username AS creator_username,
   creator."firstName" AS creator_first_name, creator."lastName" AS creator_last_name,
   ARRAY(
@@ -166,6 +167,7 @@ FROM totals
 LEFT JOIN page ON true
 LEFT JOIN video_entity v ON v.id = page.id
 LEFT JOIN user_entity creator ON creator.id = v."creatorId"
+LEFT JOIN video_edit edit ON edit."videoId" = v.id AND edit.rendered_media_id IS NOT NULL
 ORDER BY page.ord`;
 }
 
@@ -346,6 +348,8 @@ interface PageRow {
   title: string;
   miniature_id: string;
   duration: number;
+  edited: boolean;
+  rendered_duration: number | null;
   views: number;
   createdAt: Date;
   creator_id: string | null;
@@ -375,6 +379,8 @@ function toVideo(row: PageRow): SearchVideo {
     title: row.title,
     miniature_id: row.miniature_id,
     duration: row.duration,
+    edited: row.edited,
+    renderedDuration: row.rendered_duration,
     views: row.views,
     createdAt: row.createdAt,
     // The front reads the creator unguarded: always an object, empty if unknown.

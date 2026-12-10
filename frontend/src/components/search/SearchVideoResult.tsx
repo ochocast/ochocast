@@ -51,7 +51,8 @@ const SearchVideoResult: React.FC<SearchVideoResultProps> = ({
 
   // The backend contract leaves these fields open: never trust them blindly.
   const speakers = video.speakers ?? [];
-  const allPassages = hit.passages ?? [];
+  const allPassages = video.edited ? [] : (hit.passages ?? []);
+  const duration = video.renderedDuration ?? video.duration;
   const matchedIn = hit.matchedIn ?? [];
   const titleParts = hit.titleParts?.length
     ? hit.titleParts
@@ -146,9 +147,9 @@ const SearchVideoResult: React.FC<SearchVideoResultProps> = ({
             <img className={styles.viewIcon} src={ViewIcon} alt="" />
             {video.views}
           </span>
-          {video.duration > 0 && (
+          {duration > 0 && (
             <span className={`${styles.badge} ${styles.durationBadge}`}>
-              {formatTimestamp(video.duration)}
+              {formatTimestamp(duration)}
             </span>
           )}
         </span>
@@ -161,7 +162,15 @@ const SearchVideoResult: React.FC<SearchVideoResultProps> = ({
             className={`${styles.mark} ${styles.titleMark}`}
           />
         </Link>
-        <span className={styles.meta}>{meta}</span>
+        <span className={styles.meta}>
+          {meta}
+          {video.edited && (
+            <>
+              {' '}
+              <span className={styles.foundBadge}>{t('videoEdit.edited')}</span>
+            </>
+          )}
+        </span>
 
         {matches.length > 0 && (
           <span
