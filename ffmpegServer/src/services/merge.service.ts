@@ -150,7 +150,8 @@ export class MergeService {
         `pad=${TARGET_WIDTH}:${TARGET_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
       '-r',
       String(TARGET_FPS),
-      '-vsync',
+      // -fps_mode (FFmpeg 5.1+), not -vsync: FFmpeg 9 removed -vsync and refuses the command.
+      '-fps_mode',
       'cfr',
       '-c:v',
       'libx264',
