@@ -1,4 +1,15 @@
+---
+sidebar_position: 99
+sidebar_label: Déployer en production (ancienne version)
+---
+
 # Déployer en production
+
+:::caution Page obsolète
+Cette page décrit une ancienne architecture (Minio, serveur RTMP, serveur WebSocket) et n'est plus
+tenue à jour. Pour déployer Ochocast aujourd'hui, suivez le [guide de déploiement](./guide-de-deploiement).
+Elle reste en ligne pour l'historique.
+:::
 
 ## Table des matières
 1. [Prerequisites](#prerequisites)
