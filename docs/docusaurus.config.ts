@@ -21,11 +21,13 @@ const config: Config = {
         label: 'Français',
         direction: 'ltr',
         htmlLang: 'fr-FR',
+        path: 'fr',
       },
       en: {
         label: 'English',
         direction: 'ltr',
         htmlLang: 'en-US',
+        path: 'en',
       },
     },
   },
