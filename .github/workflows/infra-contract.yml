@@ -1,0 +1,30 @@
+# Checks each pull request against the infrastructure contract of the deployment template
+# (ochocast/ochocast-deploy, docs/versions.md): nothing merges that deployments do not provide.
+# No secret needed. The template picks up each merge to main within the hour.
+name: infra-contract
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      # No token left in .git/config: the template's script runs next to it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The template's main, not a pinned commit: the contract is what deployments provide today. A
+      # run is not repeated when the template changes; re-run it (or push) after its pull request merges.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ochocast/ochocast-deploy
+          path: .ochocast-deploy
+          persist-credentials: false
+      - run: python3 .ochocast-deploy/contract/check.py . | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash -o pipefail {0}
